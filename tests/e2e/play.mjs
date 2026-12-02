@@ -1,0 +1,333 @@
+// Test de bout en bout : construit le jeu, l'ouvre dans un vrai navigateur (Chromium via Playwright)
+// et le joue comme un joueur : accueil, entraînement, déplacement, collision, compétence, vie,
+// caméra, pause.
+//
+//   npm run test:e2e
+//
+// Les captures d'écran sont écrites dans test-results/ (ignoré par git).
+
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const root = resolve(fileURLToPath(import.meta.url), '../../..');
+const shots = join(root, 'test-results');
+mkdirSync(shots, { recursive: true });
+
+// 1. Construction (version de développement : elle expose window.__ravenfall pour les tests).
+const outDir = mkdtempSync(join(tmpdir(), 'ravenfall-e2e-'));
+execFileSync(process.execPath, [join(root, 'scripts/build.mjs'), '--dev', `--out=${outDir}`], { cwd: root, stdio: 'pipe' });
+
+// 2. Serveur de fichiers statiques.
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.map': 'application/json' };
+const server = createServer((req, res) => {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  const file = join(outDir, url.pathname === '/' ? 'index.html' : url.pathname);
+  if (!file.startsWith(outDir)) {
+    res.writeHead(403).end();
+    return;
+  }
+  try {
+    const body = readFileSync(file);
+    res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(body);
+  } catch {
+    res.writeHead(404).end('introuvable');
+  }
+});
+await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+const baseUrl = `http://127.0.0.1:${server.address().port}/`;
+
+// 3. Petit cadre de vérification.
+const failures = [];
+let checks = 0;
+function check(name, ok, detail = '') {
+  checks++;
+  console.log(`${ok ? '  ok ' : '  ÉCHEC'} ${name}${detail ? ` (${detail})` : ''}`);
+  if (!ok) failures.push(name);
+}
+
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() === 'error') pageErrors.push(`console.error: ${m.text()}`);
+  });
+
+  const game = (fn, arg) => page.evaluate(fn, arg);
+
+  // ------------------------------------------------------------------ accueil
+  console.log('Accueil');
+  await page.goto(baseUrl);
+  await page.getByRole('heading', { name: 'Ravenfall' }).waitFor();
+  const play = page.getByRole('button', { name: /Lancer l.entraînement/ });
+  check('le bouton « Lancer l\'entraînement » est visible', await play.isVisible());
+  for (const mode of ['5 contre 5', '3 contre 3', 'Conquête']) {
+    check(`le mode « ${mode} » est annoncé comme à venir`, await page.getByText(mode, { exact: true }).isVisible());
+  }
+  await page.waitForTimeout(1600); // laisse finir l'animation du mot-symbole
+
+  // Le titre ne doit jamais recouvrir le menu ni dépasser de l'écran, quelle que soit la taille de la fenêtre.
+  for (const [w, h] of [[1920, 1080], [1366, 768], [1280, 720], [1024, 768], [390, 844]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.waitForTimeout(100);
+    const layout = await game(() => {
+      const boxes = [...document.querySelectorAll('.wordmark-raven, .wordmark-fall span')].map((el) => el.getBoundingClientRect());
+      const title = {
+        left: Math.min(...boxes.map((b) => b.left)),
+        right: Math.max(...boxes.map((b) => b.right)),
+        top: Math.min(...boxes.map((b) => b.top)),
+        bottom: Math.max(...boxes.map((b) => b.bottom)),
+      };
+      const menu = document.querySelector('.modes').getBoundingClientRect();
+      const overlaps = title.left < menu.right && title.right > menu.left && title.top < menu.bottom && title.bottom > menu.top;
+      const overflows = title.left < 0 || title.right > innerWidth || document.documentElement.scrollWidth > innerWidth;
+      return { overlaps, overflows };
+    });
+    check(`accueil ${w}×${h} : le titre ne recouvre pas le menu et reste dans l'écran`, !layout.overlaps && !layout.overflows);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(100);
+  await page.screenshot({ path: join(shots, '1-accueil.png') });
+
+  // ------------------------------------------------------------- lancement
+  console.log('Lancement de l\'entraînement');
+  await play.click();
+  await page.waitForFunction(() => window.__ravenfall !== undefined);
+  const hpBar = page.getByRole('progressbar', { name: 'Points de vie' });
+  await hpBar.waitFor();
+  check('le canvas du jeu est affiché', await page.locator('canvas.game-canvas').isVisible());
+  const maxHp = await game(() => window.__ravenfall.hero.maxHp);
+  check('la barre de vie affiche la vie pleine', (await hpBar.innerText()).replace(/\s+/g, ' ').includes(`${maxHp} / ${maxHp}`), await hpBar.innerText());
+  check('la compétence Q est utilisable, W/E/R sont grisées', (await page.locator('.slot.is-locked').count()) === 3 && (await page.locator('.slot:not(.is-locked)').count()) === 1);
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(shots, '2-depart.png') });
+
+  // ---------------------------------------------------------------- caméra
+  console.log('Caméra');
+  const cam = () => game(() => ({ x: window.__ravenfall.camera.center.x, y: window.__ravenfall.camera.center.y, zoom: window.__ravenfall.camera.zoom, locked: window.__ravenfall.camera.locked }));
+  await page.mouse.move(640, 360);
+  const c0 = await cam();
+  await page.keyboard.down('ArrowRight');
+  await page.waitForTimeout(400);
+  await page.keyboard.up('ArrowRight');
+  const c1 = await cam();
+  check('la flèche droite déplace la caméra vers la droite', c1.x > c0.x + 100, `${c0.x.toFixed(0)} -> ${c1.x.toFixed(0)}`);
+
+  await page.keyboard.down('Space');
+  await page.waitForTimeout(150);
+  await page.keyboard.up('Space');
+  const heroIso = await game(() => {
+    const h = window.__ravenfall.hero;
+    return { x: (h.pos.x - h.pos.y) / 64 * 64, y: (h.pos.x + h.pos.y) / 64 * 32 };
+  });
+  const c2 = await cam();
+  check('Espace recentre la caméra sur le héros', Math.hypot(c2.x - heroIso.x, c2.y - heroIso.y) < 5, `écart ${Math.hypot(c2.x - heroIso.x, c2.y - heroIso.y).toFixed(1)} px`);
+
+  await page.mouse.move(1277, 360); // bord droit de la fenêtre
+  await page.waitForTimeout(400);
+  const c3 = await cam();
+  await page.mouse.move(640, 360);
+  check('le curseur au bord de la fenêtre déplace la caméra', c3.x > c2.x + 100, `${c2.x.toFixed(0)} -> ${c3.x.toFixed(0)}`);
+
+  await page.mouse.wheel(0, -400);
+  await page.waitForTimeout(500);
+  const cZoomIn = await cam();
+  await page.mouse.wheel(0, 2000);
+  await page.waitForTimeout(700);
+  const cZoomOut = await cam();
+  check('la molette change le zoom dans les deux sens', cZoomIn.zoom > c3.zoom + 0.05 && cZoomOut.zoom < cZoomIn.zoom - 0.1, `${c3.zoom.toFixed(2)} -> ${cZoomIn.zoom.toFixed(2)} -> ${cZoomOut.zoom.toFixed(2)}`);
+  await page.screenshot({ path: join(shots, '3-dezoom.png') });
+  // On revient à un zoom proche de celui du départ, pour que les cibles des clics restent dans la fenêtre.
+  await page.mouse.wheel(0, -480);
+  await page.waitForTimeout(700);
+
+  await page.keyboard.down('Space');
+  await page.waitForTimeout(100);
+  await page.keyboard.up('Space');
+
+  // ------------------------------------------------------------- déplacement
+  console.log('Déplacement et collisions');
+  const target = { tx: 20, ty: 60 }; // sur la voie, entre la base et les mannequins
+  const clickWorld = async (wx, wy, button = 'right') => {
+    const p = await game(([x, y]) => window.__ravenfall.worldToCanvas(x, y), [wx, wy]);
+    await page.mouse.click(p.x, p.y, { button });
+    return p;
+  };
+  const heroPos = () => game(() => ({ x: window.__ravenfall.hero.pos.x, y: window.__ravenfall.hero.pos.y }));
+  const start = await heroPos();
+  await clickWorld((target.tx + 0.5) * 64, (target.ty + 0.5) * 64);
+  await page.waitForFunction(([tx, ty]) => {
+    const h = window.__ravenfall.hero;
+    return Math.hypot(h.pos.x - (tx + 0.5) * 64, h.pos.y - (ty + 0.5) * 64) < 8;
+  }, [target.tx, target.ty], { timeout: 8000 });
+  const arrived = await heroPos();
+  check('un clic droit déplace le héros jusqu\'au point visé', Math.hypot(arrived.x - start.x, arrived.y - start.y) > 300);
+  // La caméra est libre : elle n'a pas suivi le héros. Comme un joueur, on la recentre avec Espace.
+  await page.keyboard.down('Space');
+  await page.waitForTimeout(150);
+  await page.keyboard.up('Space');
+  await page.screenshot({ path: join(shots, '4-deplacement.png') });
+
+  // Collision : on vise une tuile d'obstacle visible à l'écran et on vérifie que le héros n'y entre jamais.
+  const wall = await game(() => {
+    const g = window.__ravenfall;
+    const map = g.sim.map;
+    const h = g.hero;
+    let best = null;
+    for (let ty = 0; ty < map.height; ty++) {
+      for (let tx = 0; tx < map.width; tx++) {
+        if (map.kindAt(tx, ty) !== 7) continue;
+        const wx = (tx + 0.5) * 64;
+        const wy = (ty + 0.5) * 64;
+        const d = Math.hypot(wx - h.pos.x, wy - h.pos.y);
+        const p = g.worldToCanvas(wx, wy);
+        if (d < 64 * 5 || p.x < 420 || p.x > 1200 || p.y < 130 || p.y > 540) continue;
+        if (!best || d < best.d) best = { d, wx, wy };
+      }
+    }
+    return best;
+  });
+  check('un obstacle est visible à l\'écran pour le test de collision', wall !== null);
+  if (wall) {
+    await clickWorld(wall.wx, wall.wy);
+    let blocked = 0;
+    for (let i = 0; i < 40; i++) {
+      const bad = await game(() => {
+        const g = window.__ravenfall;
+        return g.sim.map.isBlockedAt(g.hero.pos.x, g.hero.pos.y);
+      });
+      if (bad) blocked++;
+      await page.waitForTimeout(50);
+    }
+    const end = await heroPos();
+    check('le héros ne pénètre jamais dans un obstacle', blocked === 0, `${blocked} échantillons dans un mur`);
+    check('le héros s\'arrête avant l\'obstacle', Math.hypot(end.x - wall.wx, end.y - wall.wy) >= 64 / 2 + 20, `distance ${Math.hypot(end.x - wall.wx, end.y - wall.wy).toFixed(0)} u`);
+    await page.screenshot({ path: join(shots, '5-collision.png') });
+  }
+
+  // ------------------------------------------------------------- compétence Q
+  console.log('Compétence Q');
+  // On revient sur la voie pour avoir une ligne de tir dégagée.
+  await clickWorld((target.tx + 0.5) * 64, (target.ty + 0.5) * 64);
+  await page.waitForFunction(([tx, ty]) => {
+    const h = window.__ravenfall.hero;
+    return Math.hypot(h.pos.x - (tx + 0.5) * 64, h.pos.y - (ty + 0.5) * 64) < 8;
+  }, [target.tx, target.ty], { timeout: 8000 });
+  const before = await game(() => {
+    const g = window.__ravenfall;
+    const d = g.sim.dummies[0];
+    return { dummyHp: d.hp, dummyMax: d.maxHp, mana: g.hero.mana, dummyId: d.id };
+  });
+  // Comme un joueur : on recentre la caméra sur le héros pour voir la cible, puis on vise.
+  await page.keyboard.down('Space');
+  await page.waitForTimeout(100);
+  await page.keyboard.up('Space');
+  const aim = await game(() => {
+    const g = window.__ravenfall;
+    const d = g.sim.dummies[0];
+    return g.worldToCanvas(d.pos.x, d.pos.y);
+  });
+  check('le mannequin visé est visible à l\'écran', aim.x > 0 && aim.x < 1280 && aim.y > 0 && aim.y < 720, `(${aim.x.toFixed(0)}, ${aim.y.toFixed(0)})`);
+  await page.mouse.move(aim.x, aim.y);
+  await page.keyboard.press('q');
+  await page.waitForTimeout(70);
+  const flying = await game(() => window.__ravenfall.sim.projectiles.length);
+  check('la touche Q lance un projectile', flying === 1, `${flying} projectile(s)`);
+  await page.screenshot({ path: join(shots, '6-tir.png') });
+  await page.waitForFunction((id) => {
+    const d = window.__ravenfall.sim.dummies.find((x) => x.id === id);
+    return d.hp < d.maxHp;
+  }, before.dummyId, { timeout: 3000 });
+  const after = await game(() => {
+    const g = window.__ravenfall;
+    const d = g.sim.dummies[0];
+    return { dummyHp: d.hp, mana: g.hero.mana, cd: g.hero.cooldowns.Q };
+  });
+  check('le projectile blesse le mannequin', before.dummyMax - after.dummyHp === 85, `${before.dummyHp} -> ${after.dummyHp}`);
+  check('la compétence coûte du mana et se recharge', after.mana < before.mana && after.cd > 0, `mana ${before.mana.toFixed(0)} -> ${after.mana.toFixed(0)}, recharge ${after.cd.toFixed(1)} s`);
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: join(shots, '7-impact.png') });
+  const qSlot = page.locator('.slot').first();
+  check('le HUD affiche la recharge de Q', /recharge/.test((await qSlot.getAttribute('aria-label')) ?? ''), (await qSlot.getAttribute('aria-label')) ?? '');
+  await page.keyboard.press('q');
+  await page.waitForTimeout(100);
+  check('Q est refusée pendant la recharge', (await game(() => window.__ravenfall.sim.projectiles.length)) === 0);
+  await page.keyboard.press('w');
+  await page.waitForTimeout(100);
+  check('une compétence pas encore implémentée ne plante pas', pageErrors.length === 0);
+
+  // ---------------------------------------------------------------- vie
+  console.log('Barre de vie');
+  const hp0 = Number(await hpBar.getAttribute('aria-valuenow'));
+  await page.keyboard.press('h');
+  await page.waitForTimeout(150);
+  const hp1 = Number(await hpBar.getAttribute('aria-valuenow'));
+  check('« Se blesser » baisse la vie affichée de 120', hp0 - hp1 >= 118 && hp0 - hp1 <= 122, `${hp0} -> ${hp1}`);
+  for (let i = 0; i < 8; i++) await page.keyboard.press('h');
+  await page.waitForTimeout(200);
+  const hpLow = Number(await hpBar.getAttribute('aria-valuenow'));
+  check('le héros ne meurt pas en entraînement', hpLow >= 1, `vie ${hpLow}`);
+  await page.screenshot({ path: join(shots, '8-vie-basse.png') });
+
+  // ------------------------------------------------------- verrouillage caméra
+  console.log('Verrouillage de la caméra');
+  await page.keyboard.press('y');
+  await page.waitForTimeout(100);
+  check('Y verrouille la caméra (affiché dans l\'interface)', (await page.getByText('Caméra verrouillée').count()) === 1 && (await cam()).locked);
+  const sp = await heroPos();
+  await clickWorld(sp.x + 5 * 64, sp.y - 3 * 64);
+  await page.waitForTimeout(1500);
+  const lockedCam = await cam();
+  const heroIso2 = await game(() => {
+    const h = window.__ravenfall.hero;
+    return { x: h.pos.x - h.pos.y, y: (h.pos.x + h.pos.y) / 2 };
+  });
+  check('caméra verrouillée : elle suit le héros', Math.hypot(lockedCam.x - heroIso2.x, lockedCam.y - heroIso2.y) < 30, `écart ${Math.hypot(lockedCam.x - heroIso2.x, lockedCam.y - heroIso2.y).toFixed(1)} px`);
+  await page.keyboard.press('y');
+
+  // ------------------------------------------------------------------ pause
+  console.log('Pause');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Partie en pause' }).waitFor();
+  const t0 = await game(() => window.__ravenfall.sim.time);
+  await page.waitForTimeout(500);
+  const t1 = await game(() => window.__ravenfall.sim.time);
+  check('la simulation est figée pendant la pause', t1 === t0, `${t0.toFixed(2)} -> ${t1.toFixed(2)}`);
+  await page.screenshot({ path: join(shots, '9-pause.png') });
+  await page.getByRole('button', { name: 'Reprendre' }).click();
+  await page.waitForTimeout(300);
+  const t2 = await game(() => window.__ravenfall.sim.time);
+  check('la simulation reprend après la pause', t2 > t1 + 0.1, `${t1.toFixed(2)} -> ${t2.toFixed(2)}`);
+
+  // Fluidité (indicatif : Chromium sans carte graphique dessine en logiciel).
+  const fps = await game(() => new Promise((ok) => {
+    let n = 0;
+    const t = performance.now();
+    const tick = () => (++n < 120 ? requestAnimationFrame(tick) : ok((n * 1000) / (performance.now() - t)));
+    requestAnimationFrame(tick);
+  }));
+  console.log(`  info  fréquence d'affichage mesurée : ${fps.toFixed(0)} images/s (rendu logiciel, indicatif)`);
+
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Quitter l\'entraînement' }).click();
+  await page.getByRole('heading', { name: 'Ravenfall' }).waitFor();
+  check('« Quitter » ramène à l\'accueil et libère la partie', (await game(() => window.__ravenfall === undefined)));
+
+  check('aucune erreur dans la console du navigateur', pageErrors.length === 0, pageErrors.join(' | '));
+} finally {
+  await browser.close();
+  server.close();
+  rmSync(outDir, { recursive: true, force: true });
+}
+
+console.log(`\n${checks - failures.length}/${checks} vérifications réussies.`);
+if (failures.length > 0) {
+  console.log(`Échecs : ${failures.join(' ; ')}`);
+  process.exit(1);
+}
