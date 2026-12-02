@@ -1,6 +1,6 @@
 /**
  * Utilitaires mathématiques 2D.
- * Le cœur de simulation ne dépend ni de Phaser ni du DOM : ce fichier est
+ * Le cœur de simulation ne dépend ni d'un moteur de rendu ni du DOM : ce fichier est
  * volontairement autonome pour pouvoir tourner à l'identique côté serveur.
  */
 

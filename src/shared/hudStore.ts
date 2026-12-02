@@ -1,7 +1,7 @@
 import type { AbilitySlot } from '../core/abilities';
 
 /**
- * Pont minimal entre Phaser (qui écrit) et React (qui lit).
+ * Pont minimal entre le moteur de jeu (qui écrit) et React (qui lit).
  * Compatible `useSyncExternalStore` : `getState` renvoie la même référence tant que rien n'a changé,
  * ce qui évite de re-rendre l'interface à chaque image du jeu.
  */

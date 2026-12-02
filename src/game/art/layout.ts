@@ -2,12 +2,12 @@ import { tileToScreen } from '../../core/iso';
 import type { ArenaMap, TileKind } from '../../core/map';
 import { Tile } from '../../core/map';
 import { VARIANTS } from './atlas';
-import { CLIFF_H, GROUND_H, GROUND_W } from './painters';
+import { CLIFF_H, GROUND_W } from './painters';
 
 /**
  * Transforme la carte logique en liste de sprites à dessiner.
- * Ce fichier ne touche ni Phaser ni le DOM : la scène Phaser et l'aperçu de développement
- * consomment exactement la même liste, ce qui garantit que ce qu'on vérifie est ce qu'on joue.
+ * Ce fichier ne touche ni au DOM ni au moteur de rendu : il ne produit que des données
+ * (nom de frame, position, profondeur), que le rendu se contente de parcourir.
  */
 
 export interface DrawItem {
