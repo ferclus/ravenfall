@@ -1,0 +1,56 @@
+name: Rendu Blender (test)
+
+# Se lance :
+#  - à la main : onglet Actions > ce workflow > Run workflow (quand le fichier est sur main) ;
+#  - automatiquement à chaque envoi sur une branche art/** qui touche art/ ou ce fichier.
+# Ne s'exécute jamais sur main tout seul : aucun rendu inattendu, aucune dépense.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['art/**']
+    paths:
+      - 'art/**'
+      - '.github/workflows/blender-smoke-test.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bibliothèques système requises par Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6
+
+      - name: Télécharger Blender (version LTS épinglée)
+        run: |
+          set -e
+          BLENDER_VERSION=4.5.3
+          curl -fL --retry 3 -o blender.tar.xz \
+            "https://download.blender.org/release/Blender4.5/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          mkdir blender
+          tar -xf blender.tar.xz -C blender --strip-components=1
+          ./blender/blender --version
+
+      - name: Rendre l'image de test
+        run: |
+          mkdir -p out
+          ./blender/blender -b -noaudio -P art/blender/smoke_test.py -- out/test.png
+
+      - name: Vérifier le PNG
+        run: |
+          test -s out/test.png
+          file out/test.png
+
+      - name: Publier le résultat
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendu-test
+          path: out/
+          retention-days: 7
+          if-no-files-found: warn
