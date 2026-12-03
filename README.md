@@ -75,7 +75,7 @@ La mission recommandait Phaser 3 + Vite. Le prototype utilise à la place **Reac
 
 - l'environnement où le prototype a été écrit n'avait pas accès au registre npm, donc Phaser et Vite ne pouvaient ni être installés ni testés ; du code écrit pour eux serait resté invérifié ;
 - le cœur de jeu (`src/core`) ne dépend d'aucun moteur : le rendu pourra être remplacé (par Phaser, par WebGL…) sans le toucher ;
-- le bundle de production pèse environ 250 Kio.
+- le bundle de production pèse moins de 300 Kio.
 
 Vercel héberge le site statique (voir `vercel.json`). Colyseus et Supabase ne sont **pas** encore branchés : la mission demande de les ajouter seulement quand le besoin se présente.
 
