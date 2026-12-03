@@ -26,7 +26,7 @@ Ouvrir http://localhost:5173. La page se recharge toute seule à chaque modifica
 | `npm test` | Tests unitaires du cœur de jeu (sans navigateur) |
 | `npm run test:e2e` | Test de bout en bout dans un vrai navigateur (voir ci-dessous) |
 
-Le dossier `dist/` est un site statique : il se déploie tel quel sur Vercel ou n'importe quel hébergeur de fichiers.
+Le dossier `dist/` est un site statique : il se déploie tel quel sur n'importe quel hébergeur de fichiers. Sur Vercel, `vercel.json` suffit (`npm run build`, sortie dans `dist/`) : chaque push sur `main` redéploie le site.
 
 ## Jouer
 
@@ -77,7 +77,7 @@ La mission recommandait Phaser 3 + Vite. Le prototype utilise à la place **Reac
 - le cœur de jeu (`src/core`) ne dépend d'aucun moteur : le rendu pourra être remplacé (par Phaser, par WebGL…) sans le toucher ;
 - le bundle de production pèse environ 250 Kio.
 
-Colyseus, Supabase et Vercel ne sont **pas** encore branchés : la mission demande de les ajouter seulement quand le besoin se présente.
+Vercel héberge le site statique (voir `vercel.json`). Colyseus et Supabase ne sont **pas** encore branchés : la mission demande de les ajouter seulement quand le besoin se présente.
 
 ## Tests
 
