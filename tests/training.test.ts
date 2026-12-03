@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { tileCenter } from '../src/core/map';
 import { TICK_DT } from '../src/core/sim';
-import { TRAINING_DUMMY_TILES, createTraining } from '../src/core/training';
+import { TRAINING_DUMMIES, createTraining } from '../src/core/training';
 
 function run(sim: { tick(dt: number): void }, seconds: number): void {
   for (let i = 0; i < Math.round(seconds / TICK_DT); i++) sim.tick(TICK_DT);
@@ -13,7 +13,7 @@ test('entraînement : un héros bleu et un mannequin par tuile prévue', () => {
   const { sim, hero } = createTraining();
   assert.equal(sim.heroes.length, 1);
   assert.equal(hero.team, 'blue');
-  assert.equal(sim.dummies.length, TRAINING_DUMMY_TILES.length);
+  assert.equal(sim.dummies.length, TRAINING_DUMMIES.length);
 });
 
 test('entraînement : les mannequins sont sur des tuiles libres et ne se chevauchent pas', () => {
@@ -32,7 +32,7 @@ test('entraînement : les mannequins sont sur des tuiles libres et ne se chevauc
 });
 
 test('entraînement : chaque mannequin est atteignable à pied depuis le point d’apparition', () => {
-  for (const [tx, ty] of TRAINING_DUMMY_TILES) {
+  for (const { tile: [tx, ty] } of TRAINING_DUMMIES) {
     const { sim, hero } = createTraining();
     // Les mannequins ne bloquent pas les déplacements : on vise directement leur tuile.
     const result = sim.apply({ type: 'move', heroId: hero.id, target: tileCenter(tx, ty) });

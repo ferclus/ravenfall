@@ -4,6 +4,8 @@
  * champion sans toucher au moteur.
  */
 
+import type { DamageType } from './combat';
+
 export type AbilitySlot = 'Q' | 'W' | 'E' | 'R';
 export const ABILITY_SLOTS: readonly AbilitySlot[] = ['Q', 'W', 'E', 'R'];
 
@@ -26,6 +28,7 @@ export interface SkillshotDef {
   /** Rayon de collision du projectile, en unités. */
   radius: number;
   damage: number;
+  damageType: DamageType;
 }
 
 export type AbilityDef = SkillshotDef;
@@ -45,6 +48,14 @@ export interface ChampionDef {
     moveSpeed: number;
     /** Rayon de collision, en unités. */
     radius: number;
+    armor: number;
+    magicResist: number;
+    /** Attaque de base : dégâts physiques, attaques par seconde, portée en unités. */
+    attackDamage: number;
+    attackSpeed: number;
+    attackRange: number;
+    /** Vitesse du missile en unités par seconde ; 0 pour un champion au corps à corps. */
+    missileSpeed: number;
   };
   abilities: Partial<Record<AbilitySlot, AbilityDef>>;
 }
@@ -61,6 +72,12 @@ export const CORVANE: ChampionDef = {
     manaRegen: 8,
     moveSpeed: 330,
     radius: 22,
+    armor: 26,
+    magicResist: 30,
+    attackDamage: 58,
+    attackSpeed: 0.85,
+    attackRange: 575,
+    missileSpeed: 1900,
   },
   abilities: {
     Q: {
@@ -75,6 +92,7 @@ export const CORVANE: ChampionDef = {
       speed: 1500,
       radius: 22,
       damage: 85,
+      damageType: 'magic',
     },
   },
 };

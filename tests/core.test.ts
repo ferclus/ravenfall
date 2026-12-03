@@ -259,7 +259,7 @@ test('compétence Q : portée maximale', () => {
 test('mannequin : mort puis réapparition', () => {
   const sim = new Simulation(arena);
   const hero = sim.spawnHero('corvane', 'blue');
-  const dummy = sim.addDummy({ x: hero.pos.x + 300, y: hero.pos.y }, 80);
+  const dummy = sim.addDummy({ x: hero.pos.x + 300, y: hero.pos.y }, { maxHp: 80 });
   sim.apply({ type: 'cast', heroId: hero.id, slot: 'Q', aim: dummy.pos });
   runTicks(sim, 0.5);
   assert.equal(dummy.alive, false);
@@ -268,11 +268,21 @@ test('mannequin : mort puis réapparition', () => {
   assert.equal(dummy.hp, dummy.maxHp);
 });
 
-test('outil d’entraînement : trainingHurt ne tue jamais et la vie se régénère', () => {
+test('outil d’entraînement : trainingHurt retire de la vie, qui se régénère ensuite', () => {
+  const sim = new Simulation(arena);
+  const hero = sim.spawnHero('corvane', 'blue');
+  sim.trainingHurt(hero.id, 120);
+  assert.equal(hero.hp, hero.maxHp - 120, 'dégâts purs : aucune résistance ne s’applique');
+  assert.equal(hero.alive, true);
+  runTicks(sim, 2);
+  assert.ok(hero.hp > hero.maxHp - 120);
+});
+
+test('outil d’entraînement : trainingHurt peut tuer le héros', () => {
   const sim = new Simulation(arena);
   const hero = sim.spawnHero('corvane', 'blue');
   sim.trainingHurt(hero.id, 10_000);
-  assert.equal(hero.hp, 1);
-  runTicks(sim, 2);
-  assert.ok(hero.hp > 1);
+  assert.equal(hero.alive, false);
+  assert.equal(hero.hp, 0);
+  assert.equal(hero.deaths, 1);
 });
