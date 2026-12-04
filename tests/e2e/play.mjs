@@ -1,5 +1,6 @@
 // Test de bout en bout : construit le jeu, l'ouvre dans un vrai navigateur (Chromium via Playwright)
-// et le joue comme un joueur : accueil, entraînement, déplacement, collision, compétence, vie,
+// et le joue comme un joueur : accueil, entraînement, déplacement, collision, compétence, combat
+// (survol, attaque au clic droit, poursuite, élimination, portée), vie, mort et réapparition,
 // caméra, pause.
 //
 //   npm run test:e2e
@@ -262,6 +263,104 @@ try {
   await page.waitForTimeout(100);
   check('une compétence pas encore implémentée ne plante pas', pageErrors.length === 0);
 
+  // ---------------------------------------------------------------- combat
+  console.log('Combat');
+  // Comme un joueur : on recentre sur le héros et on dézoome pour voir tous les mannequins.
+  await page.keyboard.down('Space');
+  await page.waitForTimeout(100);
+  await page.keyboard.up('Space');
+  await page.mouse.move(640, 360);
+  await page.mouse.wheel(0, 2000);
+  await page.waitForTimeout(700);
+  const dummyIds = await game(() => window.__ravenfall.sim.dummies.map((d) => d.id));
+  // Point du « corps » d'un mannequin à l'écran : au-dessus de ses pieds, pas sur le disque au sol.
+  const bodyOf = (id) => game((dummyId) => {
+    const g = window.__ravenfall;
+    const d = g.sim.dummies.find((x) => x.id === dummyId);
+    const foot = g.worldToCanvas(d.pos.x, d.pos.y);
+    return { x: foot.x, y: foot.y - 50 * g.camera.zoom };
+  }, id);
+  const targetFrame = page.locator('.target-frame');
+  const canvasCursor = () => page.locator('canvas.game-canvas').evaluate((c) => c.style.cursor);
+
+  const armored = await bodyOf(dummyIds[3]); // mannequin blindé de la jungle : 40 d'armure, 40 de résistance magique
+  await page.mouse.move(armored.x, armored.y);
+  await page.waitForTimeout(200);
+  const hoverText = (await targetFrame.isVisible()) ? (await targetFrame.innerText()).replace(/\s+/g, ' ') : '';
+  check('survoler un mannequin affiche son cadre de cible', /Mannequin/.test(hoverText) && /Armure 40/.test(hoverText) && /Résistance magique 40/.test(hoverText), hoverText);
+  check('le curseur devient un viseur au-dessus d\'un ennemi', (await canvasCursor()) === 'crosshair');
+  await page.mouse.move(500, 330);
+  await page.waitForTimeout(200);
+  check('hors d\'un ennemi, le cadre disparaît et le curseur redevient normal', !(await targetFrame.isVisible()) && (await canvasCursor()) === '');
+
+  // Clic droit sur le corps d'un mannequin hors de portée : le héros s'approche puis frappe.
+  const preAttack = await heroPos();
+  const victim = await bodyOf(dummyIds[1]);
+  await page.mouse.click(victim.x, victim.y, { button: 'right' });
+  const targeted = await game(() => window.__ravenfall.hero.attackTarget);
+  check('un clic droit sur un ennemi lui ordonne l\'attaque (au lieu de se déplacer)', targeted === dummyIds[1], String(targeted));
+  await page.waitForFunction((id) => {
+    const d = window.__ravenfall.sim.dummies.find((x) => x.id === id);
+    return d.hp < d.maxHp;
+  }, dummyIds[1], { timeout: 10000 });
+  const firstHit = await game((id) => {
+    const g = window.__ravenfall;
+    const d = g.sim.dummies.find((x) => x.id === id);
+    const h = g.hero;
+    return { damage: d.maxHp - d.hp, expected: h.attackDamage, dist: Math.hypot(d.pos.x - h.pos.x, d.pos.y - h.pos.y), reach: h.attackRange + d.radius };
+  }, dummyIds[1]);
+  const postHit = await heroPos();
+  check('le héros s\'est rapproché avant de frapper', Math.hypot(postHit.x - preAttack.x, postHit.y - preAttack.y) > 100, `${Math.hypot(postHit.x - preAttack.x, postHit.y - preAttack.y).toFixed(0)} u parcourues`);
+  check('le premier coup inflige les dégâts de l\'attaque de base', firstHit.damage === firstHit.expected, `${firstHit.damage} dégâts`);
+  check('il frappe depuis sa portée d\'attaque', firstHit.dist <= firstHit.reach, `distance ${firstHit.dist.toFixed(0)} u pour ${firstHit.reach} u de portée`);
+  const duringText = (await targetFrame.isVisible()) ? (await targetFrame.innerText()).replace(/\s+/g, ' ') : '';
+  check('le cadre de cible suit l\'ennemi attaqué', /Mannequin/.test(duringText) && /Armure 0/.test(duringText), duringText);
+  await page.waitForTimeout(1300);
+  await page.screenshot({ path: join(shots, '8-attaque.png') });
+
+  await page.waitForFunction((id) => !window.__ravenfall.sim.dummies.find((x) => x.id === id).alive, dummyIds[1], { timeout: 25000 });
+  await page.waitForTimeout(150);
+  const kill = await game(() => ({ kills: window.__ravenfall.hero.kills, target: window.__ravenfall.hero.attackTarget, pathLength: window.__ravenfall.hero.path.length }));
+  check('le mannequin tombe : une élimination, plus de cible, le héros s\'arrête', kill.kills === 1 && kill.target === null && kill.pathLength === 0, JSON.stringify(kill));
+  check('le HUD affiche les éliminations', (await page.getByText('Éliminations 1 · Morts 0').count()) === 1);
+  await page.screenshot({ path: join(shots, '9-elimination.png') });
+
+  // Portée d'attaque : le cercle n'est dessiné que tant que C est enfoncée. On lit des pixels du canvas,
+  // en 24 points répartis sur le cercle : un décor peut en cacher quelques-uns, jamais la majorité.
+  const probeRange = () => game(() => {
+    const g = window.__ravenfall;
+    const h = g.hero;
+    const c = document.querySelector('canvas.game-canvas');
+    const ctx = c.getContext('2d');
+    const k = c.width / c.clientWidth;
+    const sums = [];
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const p = g.worldToCanvas(h.pos.x + Math.cos(a) * h.attackRange, h.pos.y + Math.sin(a) * h.attackRange);
+      if (p.x < 4 || p.y < 4 || p.x > c.clientWidth - 4 || p.y > c.clientHeight - 4) { sums.push(null); continue; }
+      const data = ctx.getImageData(Math.round(p.x * k) - 2, Math.round(p.y * k) - 2, 5, 5).data;
+      let sum = 0;
+      for (let j = 0; j < data.length; j += 4) sum += data[j] + data[j + 1] + data[j + 2];
+      sums.push(sum);
+    }
+    return sums;
+  });
+  const changed = (a, b) => a.reduce((n, v, i) => n + (v !== null && b[i] !== null && Math.abs(v - b[i]) > 150 ? 1 : 0), 0);
+  const rangeOff = await probeRange();
+  await page.keyboard.down('c');
+  await page.waitForTimeout(200);
+  const rangeOn = await probeRange();
+  await page.screenshot({ path: join(shots, '10-portee.png') });
+  await page.keyboard.up('c');
+  await page.waitForTimeout(200);
+  const rangeOffAgain = await probeRange();
+  const visible = rangeOff.filter((v) => v !== null).length;
+  check('assez de points du cercle de portée sont à l\'écran pour le mesurer', visible >= 12, `${visible} / 24`);
+  const shown = changed(rangeOff, rangeOn);
+  const gone = changed(rangeOff, rangeOffAgain);
+  check('la touche C dessine le cercle de portée', shown >= visible / 2, `${shown} / ${visible} points modifiés`);
+  check('le cercle de portée disparaît quand on relâche C', gone <= 1, `${gone} points encore modifiés`);
+
   // ---------------------------------------------------------------- vie
   console.log('Barre de vie');
   const hp0 = Number(await hpBar.getAttribute('aria-valuenow'));
@@ -269,11 +368,7 @@ try {
   await page.waitForTimeout(150);
   const hp1 = Number(await hpBar.getAttribute('aria-valuenow'));
   check('« Se blesser » baisse la vie affichée de 120', hp0 - hp1 >= 118 && hp0 - hp1 <= 122, `${hp0} -> ${hp1}`);
-  for (let i = 0; i < 8; i++) await page.keyboard.press('h');
-  await page.waitForTimeout(200);
-  const hpLow = Number(await hpBar.getAttribute('aria-valuenow'));
-  check('le héros ne meurt pas en entraînement', hpLow >= 1, `vie ${hpLow}`);
-  await page.screenshot({ path: join(shots, '8-vie-basse.png') });
+  await page.screenshot({ path: join(shots, '11-vie-basse.png') });
 
   // ------------------------------------------------------- verrouillage caméra
   console.log('Verrouillage de la caméra');
@@ -291,6 +386,38 @@ try {
   check('caméra verrouillée : elle suit le héros', Math.hypot(lockedCam.x - heroIso2.x, lockedCam.y - heroIso2.y) < 30, `écart ${Math.hypot(lockedCam.x - heroIso2.x, lockedCam.y - heroIso2.y).toFixed(1)} px`);
   await page.keyboard.press('y');
 
+  // ------------------------------------------------------- mort et réapparition
+  console.log('Mort et réapparition');
+  for (let i = 0; i < 10 && (await game(() => window.__ravenfall.hero.alive)); i++) {
+    await page.keyboard.press('h'); // 120 dégâts purs à chaque fois : la vie max de Corvane est 620
+    await page.waitForTimeout(60);
+  }
+  await page.getByText('Vous êtes tombé').waitFor({ timeout: 3000 });
+  const timerText = await page.locator('.death-timer').innerText();
+  const secondsLeft = Number((timerText.match(/\d+/) ?? ['NaN'])[0]);
+  check('à zéro de vie le héros tombe : l\'écran de mort affiche un compte à rebours', secondsLeft >= 1 && secondsLeft <= 5, timerText);
+  await page.screenshot({ path: join(shots, '12-mort.png') });
+  const deadAt = await heroPos();
+  await clickWorld(deadAt.x + 3 * 64, deadAt.y);
+  await page.keyboard.press('q');
+  await page.waitForTimeout(500);
+  const whileDead = await game(() => ({ x: window.__ravenfall.hero.pos.x, y: window.__ravenfall.hero.pos.y, projectiles: window.__ravenfall.sim.projectiles.length, deaths: window.__ravenfall.hero.deaths }));
+  check('à terre, le héros ne bouge pas et ne lance rien', Math.hypot(whileDead.x - deadAt.x, whileDead.y - deadAt.y) < 1 && whileDead.projectiles === 0);
+  check('le HUD compte la mort', whileDead.deaths === 1 && (await page.getByText(/Morts 1/).count()) === 1);
+
+  await page.getByText('Vous êtes tombé').waitFor({ state: 'hidden', timeout: 8000 });
+  await page.waitForTimeout(200);
+  const back = await game(() => {
+    const g = window.__ravenfall;
+    const h = g.hero;
+    const spawn = g.sim.map.spawns.blue;
+    const camIso = { x: g.camera.center.x, y: g.camera.center.y };
+    return { alive: h.alive, hp: h.hp, maxHp: h.maxHp, mana: h.mana, maxMana: h.maxMana, offSpawn: Math.hypot(h.pos.x - spawn.x, h.pos.y - spawn.y), camOff: Math.hypot(camIso.x - (h.pos.x - h.pos.y), camIso.y - (h.pos.x + h.pos.y) / 2) };
+  });
+  check('le héros réapparaît à sa base, vie et mana pleins', back.alive && back.hp >= back.maxHp - 1 && back.mana >= back.maxMana - 1 && back.offSpawn < 5, `à ${back.offSpawn.toFixed(0)} u de la base`);
+  check('la caméra suit le héros à sa réapparition', back.camOff < 5, `écart ${back.camOff.toFixed(1)} px`);
+  await page.screenshot({ path: join(shots, '13-reapparition.png') });
+
   // ------------------------------------------------------------------ pause
   console.log('Pause');
   await page.keyboard.press('Escape');
@@ -299,7 +426,7 @@ try {
   await page.waitForTimeout(500);
   const t1 = await game(() => window.__ravenfall.sim.time);
   check('la simulation est figée pendant la pause', t1 === t0, `${t0.toFixed(2)} -> ${t1.toFixed(2)}`);
-  await page.screenshot({ path: join(shots, '9-pause.png') });
+  await page.screenshot({ path: join(shots, '14-pause.png') });
   await page.getByRole('button', { name: 'Reprendre' }).click();
   await page.waitForTimeout(300);
   const t2 = await game(() => window.__ravenfall.sim.time);
