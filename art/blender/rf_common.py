@@ -122,6 +122,15 @@ def octa(sx, sy, sz, loc, mat, rot=(0.0, 0.0, 0.0)):
     return _finish(ob, mat, loc, rot)
 
 
+def nudge(dx, dy, dz=0.0):
+    """Décale tous les objets : sert à centrer un décor dans son cadre."""
+    for ob in bpy.context.scene.objects:
+        if ob.type == "MESH":
+            ob.location.x += dx
+            ob.location.y += dy
+            ob.location.z += dz
+
+
 def jitter(ob, rnd, amp, floor=None):
     """Déforme chaque sommet au hasard ; `floor` : aucun sommet ne descend sous cette hauteur."""
     for v in ob.data.vertices:
@@ -154,7 +163,7 @@ def camera(w, h, ox, oy):
     scene.camera = cam
 
 
-def lights(sun_strength=4.0, fill_strength=0.9, ambient=0.55):
+def lights(sun_strength=3.0, fill_strength=0.8, ambient=0.5):
     """Soleil du haut-gauche, remplissage bleuté sans ombre, ciel sombre bleuté."""
     scene = bpy.context.scene
     sun = bpy.data.lights.new("soleil", "SUN")

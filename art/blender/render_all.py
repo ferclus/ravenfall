@@ -31,7 +31,7 @@ SPRITES = [
 for _i in range(6):
     SPRITES.append(dict(name="tree_%d" % _i, w=120, h=170, ox=60, oy=140, shadow=(0, 0, 44, 22, 0.55), glow=(3.0, 1.2), build=(lambda i=_i: A.tree(i)), samples=96))
 for _i in range(6):
-    SPRITES.append(dict(name="rock_%d" % _i, w=120, h=100, ox=60, oy=80, shadow=(0, 0, 48, 24, 0.5), glow=(4.0, 1.3), build=(lambda i=_i: A.rock(i)), samples=96))
+    SPRITES.append(dict(name="rock_%d" % _i, w=120, h=100, ox=60, oy=80, shadow=(0, 2, 50, 25, 0.62), glow=(4.0, 1.3), build=(lambda i=_i: A.rock(i)), samples=96))
 
 
 def main():
