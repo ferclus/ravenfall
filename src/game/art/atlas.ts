@@ -3,14 +3,14 @@ import type { Ctx } from './painters';
 
 /** Nombre de variantes peintes pour chaque famille de sprites. */
 export const VARIANTS = {
-  lane: 4,
-  jungle: 4,
-  baseBlue: 3,
-  baseRed: 3,
-  river: 3,
-  camp: 2,
-  tree: 4,
-  rock: 4,
+  lane: 8,
+  jungle: 6,
+  baseBlue: 6,
+  baseRed: 6,
+  river: 4,
+  camp: 3,
+  tree: 6,
+  rock: 6,
 } as const;
 
 export interface AtlasFrame {
