@@ -8,6 +8,7 @@ import type { SimEvent, Simulation } from '../core/sim';
 import { createTraining } from '../core/training';
 import { hudStore } from '../shared/hudStore';
 import { buildAtlas } from './art/atlas';
+import { loadRenderedSprites } from './art/renders';
 import { layoutArena } from './art/layout';
 import { CameraController } from './input/CameraController';
 import { Input } from './input/Input';
@@ -73,6 +74,7 @@ export class GameClient {
     this.hero = hero;
 
     const atlas = buildAtlas();
+    void loadRenderedSprites(atlas); // rendus 3D précalculés, s'ils existent : sinon les sprites dessinés restent
     const layout = layoutArena(sim.map);
     this.renderer = new Renderer(canvas, atlas, layout);
     this.effects = new Effects(atlas);

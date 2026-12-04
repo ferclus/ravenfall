@@ -8,6 +8,7 @@
 // Les outils de développement (__DEV__) n'existent que dans les constructions non minifiées :
 // ils sont supprimés du code de production.
 
+import { existsSync } from 'node:fs';
 import { cp, mkdir, rm } from 'node:fs/promises';
 import { build, context } from 'esbuild';
 
@@ -41,6 +42,8 @@ const options = {
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
 await cp('index.html', `${outDir}/index.html`);
+// Fichiers statiques (rendus 3D du jeu, voir src/game/art/renders.ts) : copiés tels quels s'ils existent.
+if (existsSync('public')) await cp('public', outDir, { recursive: true });
 
 if (serve) {
   const ctx = await context(options);
