@@ -24,7 +24,7 @@ const outDir = mkdtempSync(join(tmpdir(), 'ravenfall-e2e-'));
 execFileSync(process.execPath, [join(root, 'scripts/build.mjs'), '--dev', `--out=${outDir}`], { cwd: root, stdio: 'pipe' });
 
 // 2. Serveur de fichiers statiques.
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.map': 'application/json' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.map': 'application/json', '.json': 'application/json', '.png': 'image/png' };
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const file = join(outDir, url.pathname === '/' ? 'index.html' : url.pathname);
@@ -103,6 +103,9 @@ try {
   const hpBar = page.getByRole('progressbar', { name: 'Points de vie' });
   await hpBar.waitFor();
   check('le canvas du jeu est affiché', await page.locator('canvas.game-canvas').isVisible());
+  // 6 arbres + 6 rochers + 2 cœurs + héros + mannequin : le jeu n'affiche rien avant d'avoir ses sprites 3D.
+  const rendered = await game(() => window.__ravenfall.renderedSprites);
+  check('les 16 sprites 3D sont appliqués à l\'atlas', rendered === 16, `${rendered} remplacés`);
   const maxHp = await game(() => window.__ravenfall.hero.maxHp);
   check('la barre de vie affiche la vie pleine', (await hpBar.innerText()).replace(/\s+/g, ' ').includes(`${maxHp} / ${maxHp}`), await hpBar.innerText());
   check('la compétence Q est utilisable, W/E/R sont grisées', (await page.locator('.slot.is-locked').count()) === 3 && (await page.locator('.slot:not(.is-locked)').count()) === 1);
@@ -447,6 +450,22 @@ try {
   check('« Quitter » ramène à l\'accueil et libère la partie', (await game(() => window.__ravenfall === undefined)));
 
   check('aucune erreur dans la console du navigateur', pageErrors.length === 0, pageErrors.join(' | '));
+
+  // ------------------------------------------------------------- repli : sprites 3D introuvables
+  console.log('Repli sans les sprites 3D');
+  const bare = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const bareErrors = [];
+  bare.on('pageerror', (e) => bareErrors.push(e.message));
+  await bare.route('**/sprites/atlas.png', (route) => route.abort());
+  await bare.goto(baseUrl);
+  await bare.getByRole('button', { name: /Lancer l.entraînement/ }).click();
+  await bare.getByRole('progressbar', { name: 'Points de vie' }).waitFor();
+  const bareState = await bare.evaluate(() => ({ rendered: window.__ravenfall.renderedSprites, time: window.__ravenfall.sim.time }));
+  await bare.waitForTimeout(400);
+  const later = await bare.evaluate(() => window.__ravenfall.sim.time);
+  check('sans l\'image des sprites 3D, le jeu démarre quand même avec l\'art procédural', bareState.rendered === 0 && later > bareState.time && bareErrors.length === 0, JSON.stringify({ ...bareState, later, bareErrors }));
+  await bare.screenshot({ path: join(shots, '15-repli-procedural.png') });
+  await bare.close();
 } finally {
   await browser.close();
   server.close();
