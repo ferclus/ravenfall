@@ -2,7 +2,7 @@
 
 Un MOBA original en fantasy sombre, jouable directement dans le navigateur.
 
-Inspiré des grands MOBA dans ses mécaniques générales (trois voies, jungle, bases, tours, soldats), sans reprendre aucun de leurs personnages, cartes, graphismes, noms ou interfaces. Tout l'art du jeu est dessiné par le code (Canvas 2D) : le dépôt ne contient aucune image ni aucune police externe.
+Inspiré des grands MOBA dans ses mécaniques générales (trois voies, jungle, bases, tours, soldats), sans reprendre aucun de leurs personnages, cartes, graphismes, noms ou interfaces. Tout l'art est fabriqué par du code : le sol, les falaises et les effets sont peints en Canvas 2D au lancement, les décors, les cœurs de base, le héros et le mannequin sont des modèles 3D générés par script et rendus par Blender (voir [Art](#art)). Le dépôt ne contient aucune image ou police venue d'ailleurs ; sa seule image est la planche de sprites rendus, `public/sprites/atlas.png`.
 
 > **État : prototype 0.2, mode entraînement uniquement.** On peut se déplacer, attaquer, lancer une compétence, tuer des mannequins et mourir. Le multijoueur, les soldats, les tours, les boutiques, etc. ne sont pas encore développés (voir la [feuille de route](#feuille-de-route)).
 
@@ -67,11 +67,13 @@ src/
     iso.ts, math.ts, entities.ts
   game/      Navigateur : tout ce qui touche au Canvas et aux entrées.
     GameClient.ts  Relie entrées, simulation et rendu ; boucle d'animation.
-    art/           Art procédural et découpage de la carte en sprites.
+    art/           Art procédural, sprites 3D (rendered.ts) et découpage de la carte en sprites.
     input/         Clavier / souris et caméra libre.
     render/        Dessin de l'arène, des entités et des effets.
   ui/        React : accueil, écran de partie, interface (barre de vie, compétences).
   shared/    hudStore.ts : pont entre le jeu (qui écrit) et React (qui lit).
+public/      Fichiers servis tels quels : sprites/ = planche de sprites 3D (atlas.png + atlas.json).
+art/blender/ Scripts Blender (Python) qui modélisent et rendent les sprites 3D.
 scripts/     build.mjs : construction et serveur de développement (esbuild).
 tests/       Tests unitaires du cœur ; tests/e2e : test de bout en bout (Playwright).
 ```
@@ -84,14 +86,23 @@ La mission recommandait Phaser 3 + Vite. Le prototype utilise à la place **Reac
 
 - l'environnement où le prototype a été écrit n'avait pas accès au registre npm, donc Phaser et Vite ne pouvaient ni être installés ni testés ; du code écrit pour eux serait resté invérifié ;
 - le cœur de jeu (`src/core`) ne dépend d'aucun moteur : le rendu pourra être remplacé (par Phaser, par WebGL…) sans le toucher ;
-- le bundle de production pèse moins de 300 Kio.
+- le code de production (JavaScript et CSS) pèse moins de 300 Kio ; les sprites 3D ajoutent une image de 390 Kio, chargée une fois au lancement.
 
 Vercel héberge le site statique (voir `vercel.json`). Colyseus et Supabase ne sont **pas** encore branchés : la mission demande de les ajouter seulement quand le besoin se présente.
 
+## Art
+
+Le jeu peint d'abord tout son atlas lui-même (`src/game/art/painters.ts`). Au lancement, `rendered.ts` superpose à cet atlas les sprites 3D de même nom, même taille et même point d'ancrage : cœurs de base, 6 arbres, 6 rochers, Corvane, mannequin. Le sol, les falaises, les anneaux et les effets restent procéduraux.
+
+- **Plan B** : si `public/sprites/` est introuvable, trop lent à charger (5 s) ou incohérent avec l'atlas (taille différente), le jeu démarre avec l'art procédural, sans erreur. Le jeu n'affiche rien avant d'avoir ses sprites définitifs, pour qu'on ne voie pas le style changer en cours de route.
+- **Fabrication des sprites** : les modèles sont construits par code dans `art/blender/` (aucun fichier 3D externe) et rendus en projection isométrique 2:1 par Blender, sur GitHub Actions : rien à installer sur votre PC.
+- **Refaire les sprites** : onglet *Actions* du dépôt, workflow « Rendus Blender 3D », *Run workflow*. Il ne tourne jamais tout seul sur `main` (seulement à la main, ou sur une branche `art/**` qui modifie `art/blender/`). Le résultat est copié sur la branche `art/3d-renders-output` : récupérez-y `atlas.png` et `atlas.json`, placez-les dans `public/sprites/` et commitez.
+
 ## Tests
 
+
 - `npm test` : 48 tests du cœur (projection isométrique, génération et symétrie de l'arène, connexité des voies, collisions, recherche de chemin, compétence Q, mode entraînement, et pour le combat : réduction des dégâts, portée, cadence, projectiles, ordres refusés, morts, réapparitions).
-- `npm run test:e2e` : construit le jeu, l'ouvre dans Chromium et le joue comme un joueur (accueil et sa mise en page à cinq tailles d'écran, lancement, caméra, déplacement, collision, compétence, combat contre un mannequin du survol à l'élimination, cercle de portée, barre de vie, mort et réapparition du héros, pause, absence d'erreur console). Il écrit des captures dans `test-results/` (ignoré par git). Au premier usage : `npx playwright install chromium`.
+- `npm run test:e2e` : construit le jeu, l'ouvre dans Chromium et le joue comme un joueur (accueil et sa mise en page à cinq tailles d'écran, lancement, caméra, déplacement, collision, compétence, combat contre un mannequin du survol à l'élimination, cercle de portée, barre de vie, mort et réapparition du héros, pause, chargement des sprites 3D et repli sur l'art procédural quand l'image manque, absence d'erreur console). Il écrit des captures dans `test-results/` (ignoré par git). Au premier usage : `npx playwright install chromium`.
 
 ## Feuille de route
 
