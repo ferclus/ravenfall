@@ -4,7 +4,7 @@ Un MOBA original en fantasy sombre, jouable directement dans le navigateur.
 
 Inspiré des grands MOBA dans ses mécaniques générales (trois voies, jungle, bases, tours, soldats), sans reprendre aucun de leurs personnages, cartes, graphismes, noms ou interfaces. Tout l'art du jeu est dessiné par le code (Canvas 2D) : le dépôt ne contient aucune image ni aucune police externe.
 
-> **État : prototype 0.1, mode entraînement uniquement.** Le multijoueur, les soldats, les tours, les boutiques, etc. ne sont pas encore développés (voir la [feuille de route](#feuille-de-route)).
+> **État : prototype 0.2, mode entraînement uniquement.** On peut se déplacer, attaquer, lancer une compétence, tuer des mannequins et mourir. Le multijoueur, les soldats, les tours, les boutiques, etc. ne sont pas encore développés (voir la [feuille de route](#feuille-de-route)).
 
 ## Lancer le jeu
 
@@ -32,16 +32,24 @@ Le dossier `dist/` est un site statique : il se déploie tel quel sur n'importe 
 
 | Commande | Action |
 | --- | --- |
-| Clic droit | Se déplacer (le trajet contourne les obstacles) |
+| Clic droit | Sur le sol : se déplacer (le trajet contourne les obstacles). Sur un ennemi : le poursuivre et l'attaquer jusqu'à sa mort |
+| `C` (maintenu) | Afficher la portée d'attaque du héros |
 | `Q` | Trait de corbeau, tiré vers le curseur |
 | Flèches, ou curseur au bord de la fenêtre | Déplacer la caméra |
 | Molette | Zoom |
 | `Espace` (maintenu) | Centrer la caméra sur le héros |
 | `Y` | Verrouiller / déverrouiller la caméra sur le héros |
-| `H` | Entraînement : se blesser de 120 PV (pour voir la barre de vie réagir ; le héros ne meurt pas) |
+| `H` | Entraînement : s'infliger 120 dégâts purs (la barre de vie réagit ; si la vie tombe à zéro, le héros meurt) |
 | `Échap` | Pause |
 
-Le héros, **Corvane, Faucheuse des Cendres**, n'a pour l'instant que la compétence `Q` ; `W`, `E` et `R` sont grisées. Des mannequins sont placés sur la voie du milieu et dans la jungle voisine pour tester le tir.
+Le héros, **Corvane, Faucheuse des Cendres**, n'a pour l'instant que la compétence `Q` ; `W`, `E` et `R` sont grisées. Des mannequins sont placés sur la voie du milieu (sans protection) et dans la jungle voisine (armure et résistance magique de 40) pour tester les dégâts. Survoler un ennemi affiche sa vie et ses résistances.
+
+### Règles de combat
+
+- **Attaque de base** : Corvane frappe de loin (portée 575, 0,85 attaque par seconde, 58 dégâts physiques) avec un projectile qui poursuit sa cible et ne la rate jamais ; si la cible meurt avant l'impact, il disparaît. Le héros s'approche tout seul jusqu'à portée, puis frappe tant que l'ordre tient. Un ordre de déplacement l'annule.
+- **Dégâts** : trois types, *physiques* (réduits par l'armure), *magiques* (réduits par la résistance magique) et *purs* (jamais réduits). Le multiplicateur est `100 / (100 + résistance)`, arrondi à l'entier le plus proche, avec 1 dégât au minimum.
+- **Mort** : un héros tombé réapparaît à sa base au bout de 5 s, vie et mana pleins ; un mannequin revient au bout de 3 s. Chaque héros compte ses éliminations et ses morts.
+- **Autorité** : un seul endroit de la simulation (`dealDamage`) retire de la vie. Le client ne fait que demander (« attaque cette cible », « lance Q ») ; il n'applique jamais de dégâts lui-même.
 
 ## Architecture
 
@@ -53,6 +61,7 @@ src/
     map.ts         Grille de tuiles et repères (bases, camps, objectifs).
     collision.ts   Collisions cercle / grille.
     pathfinding.ts Recherche de chemin sur la grille.
+    combat.ts      Formules pures : réduction des dégâts, portée d'attaque.
     abilities.ts   Données des champions et des compétences.
     training.ts    Mise en place du mode entraînement.
     iso.ts, math.ts, entities.ts
@@ -67,7 +76,7 @@ scripts/     build.mjs : construction et serveur de développement (esbuild).
 tests/       Tests unitaires du cœur ; tests/e2e : test de bout en bout (Playwright).
 ```
 
-**Principe directeur : le serveur sera l'autorité.** Le client n'envoie que des *commandes* (`move`, `cast`, `stop`) ; la simulation les valide (portée, recharge, mana, chemin existant, valeurs numériques finies) puis fait avancer l'état. En entraînement, le navigateur exécute lui-même cette simulation. En multijoueur, le même code `src/core` tournera dans un serveur Node.js (Colyseus) et les clients ne feront qu'afficher les états reçus : on ne fait jamais confiance au client pour les positions, les dégâts ou les résultats.
+**Principe directeur : le serveur sera l'autorité.** Le client n'envoie que des *commandes* (`move`, `attack`, `cast`, `stop`) ; la simulation les valide (héros en vie, cible ennemie et vivante, recharge, mana, chemin existant, valeurs numériques finies) puis fait avancer l'état. En entraînement, le navigateur exécute lui-même cette simulation. En multijoueur, le même code `src/core` tournera dans un serveur Node.js (Colyseus) et les clients ne feront qu'afficher les états reçus : on ne fait jamais confiance au client pour les positions, les dégâts ou les résultats.
 
 ## Choix techniques et écarts avec la stack envisagée
 
@@ -81,15 +90,15 @@ Vercel héberge le site statique (voir `vercel.json`). Colyseus et Supabase ne s
 
 ## Tests
 
-- `npm test` : 29 tests du cœur (projection isométrique, génération et symétrie de l'arène, connexité des voies, collisions, recherche de chemin, compétence Q, mode entraînement).
-- `npm run test:e2e` : construit le jeu, l'ouvre dans Chromium et le joue comme un joueur (accueil et sa mise en page à cinq tailles d'écran, lancement, caméra, déplacement, collision, compétence, barre de vie, pause, absence d'erreur console). Il écrit des captures dans `test-results/` (ignoré par git). Au premier usage : `npx playwright install chromium`.
+- `npm test` : 48 tests du cœur (projection isométrique, génération et symétrie de l'arène, connexité des voies, collisions, recherche de chemin, compétence Q, mode entraînement, et pour le combat : réduction des dégâts, portée, cadence, projectiles, ordres refusés, morts, réapparitions).
+- `npm run test:e2e` : construit le jeu, l'ouvre dans Chromium et le joue comme un joueur (accueil et sa mise en page à cinq tailles d'écran, lancement, caméra, déplacement, collision, compétence, combat contre un mannequin du survol à l'élimination, cercle de portée, barre de vie, mort et réapparition du héros, pause, absence d'erreur console). Il écrit des captures dans `test-results/` (ignoré par git). Au premier usage : `npx playwright install chromium`.
 
 ## Feuille de route
 
 Chaque étape ne commence que lorsque la précédente est suffisamment fonctionnelle.
 
 1. ✅ Prototype jouable : accueil, entraînement, arène isométrique, héros, caméra libre, collisions, barre de vie, première compétence
-2. Combat et dégâts
+2. ✅ Combat et dégâts : attaque de base, types de dégâts et résistances, mort et réapparition, éliminations
 3. Compétences et animations
 4. Soldats et tours
 5. Premiers champions
