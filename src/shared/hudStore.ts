@@ -15,6 +15,15 @@ export interface AbilityHud {
   manaCost: number;
 }
 
+/** Cible affichée sous forme de cadre : celle qu'on attaque, ou à défaut celle que le curseur survole. */
+export interface TargetHud {
+  name: string;
+  hp: number;
+  maxHp: number;
+  armor: number;
+  magicResist: number;
+}
+
 export interface HudState {
   /** Faux tant que la scène de jeu n'a pas publié son premier état. */
   ready: boolean;
@@ -27,6 +36,11 @@ export interface HudState {
   abilities: AbilityHud[];
   fps: number;
   cameraLocked: boolean;
+  kills: number;
+  deaths: number;
+  /** Secondes (entières, arrondies au-dessus) avant la réapparition ; null tant que le héros est en vie. */
+  respawnIn: number | null;
+  target: TargetHud | null;
 }
 
 export const INITIAL_HUD: HudState = {
@@ -40,6 +54,10 @@ export const INITIAL_HUD: HudState = {
   abilities: [],
   fps: 0,
   cameraLocked: false,
+  kills: 0,
+  deaths: 0,
+  respawnIn: null,
+  target: null,
 };
 
 type Listener = () => void;
@@ -58,6 +76,13 @@ function sameAbilities(a: AbilityHud[], b: AbilityHud[]): boolean {
   });
 }
 
+function sameTarget(a: TargetHud | null, b: TargetHud | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.name === b.name && a.hp === b.hp && a.maxHp === b.maxHp && a.armor === b.armor && a.magicResist === b.magicResist
+  );
+}
+
 function sameState(a: HudState, b: HudState): boolean {
   return (
     a.ready === b.ready &&
@@ -69,6 +94,10 @@ function sameState(a: HudState, b: HudState): boolean {
     a.maxMana === b.maxMana &&
     a.fps === b.fps &&
     a.cameraLocked === b.cameraLocked &&
+    a.kills === b.kills &&
+    a.deaths === b.deaths &&
+    a.respawnIn === b.respawnIn &&
+    sameTarget(a.target, b.target) &&
     sameAbilities(a.abilities, b.abilities)
   );
 }

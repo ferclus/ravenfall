@@ -1,12 +1,13 @@
 import { ABILITY_SLOTS, CHAMPIONS } from '../core/abilities';
 import type { AbilitySlot } from '../core/abilities';
-import type { Hero } from '../core/entities';
+import type { Combatant, Hero } from '../core/entities';
 import { screenToWorld, worldToScreen } from '../core/iso';
 import type { Vec2 } from '../core/math';
 import { TICK_DT } from '../core/sim';
-import type { SimEvent, Simulation } from '../core/sim';
+import type { CommandFailure, SimEvent, Simulation } from '../core/sim';
 import { createTraining } from '../core/training';
 import { hudStore } from '../shared/hudStore';
+import type { TargetHud } from '../shared/hudStore';
 import { buildAtlas } from './art/atlas';
 import { layoutArena } from './art/layout';
 import { CameraController } from './input/CameraController';
@@ -30,13 +31,39 @@ const TRAINING_HURT = 120;
 /** Délai minimal entre deux messages identiques au-dessus du héros. */
 const NOTICE_COOLDOWN_MS = 700;
 
+/** Zone cliquable d'un ennemi, en pixels d'écran à zoom 1, autour du point où il pose le pied. */
+const PICK = { minHalfWidth: 34, up: 112, down: 18 };
+
 const COLORS = {
-  damage: '#ffd36b',
+  physical: '#ffd9a0',
+  magic: '#cfa0ff',
+  trueDamage: '#ffffff',
   heroDamage: '#ff7b7b',
+  kill: '#ffe08a',
   notice: '#d9d4e6',
   spell: '#d6a8ff',
   dummyDown: '#ffffff',
 };
+
+/** Message affiché au joueur quand une commande est refusée ; null = refus silencieux. */
+function explainFailure(reason: CommandFailure): string | null {
+  switch (reason) {
+    case 'dead':
+      return 'Vous êtes à terre';
+    case 'invalid_target':
+      return 'Cible invalide';
+    case 'no_path':
+      return 'Trajet impossible';
+    case 'no_ability':
+      return 'Pas encore disponible';
+    case 'cooldown':
+      return 'En recharge';
+    case 'no_mana':
+      return 'Mana insuffisant';
+    default:
+      return null;
+  }
+}
 
 export interface GameClientOptions {
   /** Appelé une seule fois si une erreur interrompt la partie. */
@@ -63,9 +90,11 @@ export class GameClient {
   private fpsElapsed = 0;
   private fps = 0;
   private readonly noticeAt = new Map<string, number>();
+  /** Ennemi sous le curseur, mis à jour à chaque image. */
+  private hoverId: string | null = null;
 
   constructor(
-    canvas: HTMLCanvasElement,
+    private readonly canvas: HTMLCanvasElement,
     private readonly options: GameClientOptions = {},
   ) {
     const { sim, hero } = createTraining();
@@ -114,6 +143,7 @@ export class GameClient {
     cancelAnimationFrame(this.rafId);
     this.input.destroy();
     this.resizeObserver.disconnect();
+    this.canvas.style.cursor = '';
     hudStore.reset();
     if (__DEV__) {
       const w = window as unknown as { __ravenfall?: GameClient };
@@ -133,6 +163,30 @@ export class GameClient {
   canvasToWorld(px: number, py: number): Vec2 {
     const iso = this.camera.canvasToIso(px, py, this.renderer.viewport);
     return screenToWorld(iso.x, iso.y);
+  }
+
+  /**
+   * Ennemi vivant situé sous un pixel du canvas, ou null. On teste le « corps » à l'écran
+   * (le sprite est dressé au-dessus du sol) et non le disque au sol, sinon il faudrait cliquer
+   * sur les pieds. Si deux ennemis se recouvrent, celui qui est devant (le plus bas à l'écran) gagne.
+   */
+  pickEnemy(px: number, py: number): string | null {
+    const zoom = this.camera.zoom;
+    let best: { id: string; footY: number } | null = null;
+    for (const c of this.enemies()) {
+      const foot = this.worldToCanvas(c.pos.x, c.pos.y);
+      const halfWidth = Math.max(PICK.minHalfWidth, c.radius * 1.6) * zoom;
+      const inside =
+        Math.abs(px - foot.x) <= halfWidth && py >= foot.y - PICK.up * zoom && py <= foot.y + PICK.down * zoom;
+      if (inside && (best === null || foot.y > best.footY)) best = { id: c.id, footY: foot.y };
+    }
+    return best ? best.id : null;
+  }
+
+  /** Les êtres vivants que le héros du joueur peut attaquer. */
+  private enemies(): Combatant[] {
+    const team = this.hero.team;
+    return [...this.sim.heroes, ...this.sim.dummies].filter((c) => c.alive && c.team !== team);
   }
 
   // --------------------------------------------------------------------- boucle
@@ -169,6 +223,9 @@ export class GameClient {
 
     this.renderer.draw({
       sim: this.sim,
+      hoverId: this.hoverId,
+      targetId: this.hero.attackTarget,
+      rangeHero: this.hero.alive && this.input.isDown('c') ? this.hero : null,
       alpha: this.accumulator / TICK_DT,
       camera: this.camera,
       effects: this.effects,
@@ -192,13 +249,23 @@ export class GameClient {
     const { input, hero } = this;
 
     for (const click of input.takeClicks()) {
-      if (click.button !== 2) continue; // clic droit : se déplacer
+      if (click.button !== 2) continue; // clic droit : attaquer l'ennemi visé, sinon se déplacer
+      const targetId = this.pickEnemy(click.x, click.y);
+      if (targetId !== null) {
+        const result = this.sim.apply({ type: 'attack', heroId: hero.id, targetId });
+        if (!result.ok) this.warn(result.reason);
+        continue;
+      }
       const target = this.canvasToWorld(click.x, click.y);
       const result = this.sim.apply({ type: 'move', heroId: hero.id, target });
       const iso = worldToScreen(target.x, target.y);
       if (result.ok) this.effects.pulse(iso.x, iso.y, 'ring_blue', 0.5, 0.15, 0.45, false);
-      else this.notice('Trajet impossible');
+      else this.warn(result.reason);
     }
+
+    // Survol : l'ennemi sous le curseur est mis en évidence et le curseur change de forme.
+    this.hoverId = hero.alive && input.pointer.inside ? this.pickEnemy(input.pointer.x, input.pointer.y) : null;
+    this.canvas.style.cursor = this.hoverId === null ? '' : 'crosshair';
 
     for (const key of input.takePressed()) {
       switch (key) {
@@ -225,18 +292,13 @@ export class GameClient {
       ? this.canvasToWorld(input.pointer.x, input.pointer.y)
       : { x: hero.pos.x + Math.cos(hero.facing) * 100, y: hero.pos.y + Math.sin(hero.facing) * 100 };
     const result = this.sim.apply({ type: 'cast', heroId: hero.id, slot, aim });
-    if (result.ok) return;
-    switch (result.reason) {
-      case 'no_ability':
-        this.notice('Pas encore disponible');
-        break;
-      case 'cooldown':
-        this.notice('En recharge');
-        break;
-      case 'no_mana':
-        this.notice('Mana insuffisant');
-        break;
-    }
+    if (!result.ok) this.warn(result.reason);
+  }
+
+  /** Dit au joueur pourquoi un ordre a été refusé. */
+  private warn(reason: CommandFailure): void {
+    const text = explainFailure(reason);
+    if (text !== null) this.notice(text);
   }
 
   /** Petit message gris au-dessus du héros, sans le répéter en boucle si le joueur martèle la touche. */
@@ -260,12 +322,22 @@ export class GameClient {
           this.effects.pulse(p.x, p.y, 'ring_fx', 0.5, 1.1, 0.35);
           break;
         }
+        case 'attack': {
+          // Petit éclat à la main de l'attaquant au départ du missile.
+          const attacker = this.sim.getHero(e.attackerId);
+          if (!attacker) break;
+          const p = worldToScreen(attacker.pos.x, attacker.pos.y);
+          this.effects.burst(p.x, p.y - 74, COLORS.spell, 3);
+          break;
+        }
         case 'damage': {
           const p = worldToScreen(e.pos.x, e.pos.y);
-          const onHero = this.sim.getHero(e.targetId) !== undefined;
-          this.effects.floatingText(p.x, p.y - 120, String(Math.round(e.amount)), onHero ? COLORS.heroDamage : COLORS.damage);
+          // Les coups reçus par le joueur sont rouges ; ceux qu'il inflige prennent la couleur de leur type.
+          const onPlayer = e.targetId === this.hero.id;
+          const color = onPlayer ? COLORS.heroDamage : e.damageType === 'magic' ? COLORS.magic : e.damageType === 'true' ? COLORS.trueDamage : COLORS.physical;
+          this.effects.floatingText(p.x, p.y - 120, String(Math.round(e.amount)), color);
           this.effects.hit(e.targetId);
-          this.effects.burst(p.x, p.y - 60, onHero ? '#ff7b7b' : COLORS.spell, 10);
+          this.effects.burst(p.x, p.y - 60, onPlayer ? COLORS.heroDamage : e.damageType === 'physical' ? COLORS.physical : COLORS.spell, 10);
           break;
         }
         case 'projectile_end': {
@@ -276,21 +348,26 @@ export class GameClient {
           break;
         }
         case 'death': {
-          const dummy = this.sim.dummies.find((d) => d.id === e.id);
-          if (!dummy) break;
-          const p = worldToScreen(dummy.pos.x, dummy.pos.y);
+          const dead = this.sim.getCombatant(e.id);
+          if (!dead) break;
+          const p = worldToScreen(dead.pos.x, dead.pos.y);
           this.effects.burst(p.x, p.y - 50, COLORS.dummyDown, 22);
           this.effects.pulse(p.x, p.y, 'ring_fx', 0.4, 1.6, 0.5);
+          if (e.killerId === this.hero.id) this.effects.floatingText(p.x, p.y - 170, 'Éliminé', COLORS.kill);
           break;
         }
         case 'respawn': {
-          const dummy = this.sim.dummies.find((d) => d.id === e.id);
-          if (!dummy) break;
-          const p = worldToScreen(dummy.pos.x, dummy.pos.y);
+          const back = this.sim.getCombatant(e.id);
+          if (!back) break;
+          const p = worldToScreen(back.pos.x, back.pos.y);
           this.effects.pulse(p.x, p.y, 'ring_blue', 1.2, 0.4, 0.4);
+          // Le joueur réapparaît à la base : la caméra l'y suit aussitôt, même si elle était restée sur le lieu de sa mort.
+          if (e.id === this.hero.id) this.camera.snapTo(p);
           break;
         }
         case 'projectile_spawn':
+        case 'missile_spawn':
+        case 'missile_end':
           break;
       }
     }
@@ -306,6 +383,20 @@ export class GameClient {
       this.fpsFrames = 0;
       this.fpsElapsed = 0;
     }
+  }
+
+  /** Cadre de cible : la cible attaquée, ou à défaut l'ennemi survolé. */
+  private targetHud(): TargetHud | null {
+    const id = this.hero.attackTarget ?? this.hoverId;
+    const c = id === null ? undefined : this.sim.getCombatant(id);
+    if (!c || !c.alive) return null;
+    return {
+      name: c.kind === 'hero' ? CHAMPIONS[c.championId].name : 'Mannequin d’entraînement',
+      hp: Math.ceil(c.hp),
+      maxHp: c.maxHp,
+      armor: c.armor,
+      magicResist: c.magicResist,
+    };
   }
 
   private publishHud(): void {
@@ -332,6 +423,10 @@ export class GameClient {
       }),
       fps: this.fps,
       cameraLocked: this.camera.locked,
+      kills: hero.kills,
+      deaths: hero.deaths,
+      respawnIn: hero.alive ? null : Math.max(1, Math.ceil(hero.respawnIn)),
+      target: this.targetHud(),
     });
   }
 }

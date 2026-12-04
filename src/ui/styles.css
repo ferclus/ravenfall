@@ -394,6 +394,75 @@ kbd {
   box-shadow: inset 0 0 0 1px rgba(232, 160, 74, 0.55);
 }
 
+/* Cible : cadre en haut au centre, visible quand on attaque un ennemi ou qu'on le survole. */
+.target-frame {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  width: min(300px, calc(100vw - 32px));
+  padding: 0.6rem 0.9rem 0.65rem;
+  background: rgba(14, 16, 32, 0.86);
+  box-shadow: inset 0 0 0 1px var(--line);
+  pointer-events: none;
+}
+
+.target-name {
+  font-family: var(--serif);
+  font-size: 1.1rem;
+  line-height: 1.2;
+}
+
+.bar--target .bar-fill {
+  background: linear-gradient(180deg, #e0b25a, #a8731f);
+}
+
+.target-resists {
+  font-size: 0.78rem;
+  color: var(--ash);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Héros à terre : voile rouge sombre et compte à rebours avant la réapparition. */
+.death-veil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at center, rgba(70, 8, 18, 0.2) 25%, rgba(40, 4, 12, 0.62) 100%);
+  pointer-events: none;
+}
+
+.death-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.8);
+}
+
+.death-title {
+  font-family: var(--serif);
+  font-size: clamp(2rem, 5vw, 3.2rem);
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--blood);
+}
+
+.death-timer {
+  font-variant-numeric: tabular-nums;
+  color: var(--bone);
+}
+
+@media (max-width: 760px) {
+  .target-frame {
+    top: 64px;
+  }
+}
+
 .hud-bottom {
   --chamfer: 16px;
   position: absolute;

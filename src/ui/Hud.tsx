@@ -13,11 +13,47 @@ export function Hud() {
   return (
     <>
       <div className="hud-status" role="status">
+        <span className="hud-status-item">
+          Éliminations {hud.kills} · Morts {hud.deaths}
+        </span>
         <span className="hud-status-item">{hud.fps} FPS</span>
         <span className={`hud-status-item${hud.cameraLocked ? ' is-on' : ''}`}>
           {hud.cameraLocked ? 'Caméra verrouillée' : 'Caméra libre'}
         </span>
       </div>
+
+      {hud.target && (
+        <section className="target-frame" aria-label="Cible">
+          <span className="target-name">{hud.target.name}</span>
+          <div
+            className="bar bar--target"
+            role="progressbar"
+            aria-label="Points de vie de la cible"
+            aria-valuemin={0}
+            aria-valuemax={hud.target.maxHp}
+            aria-valuenow={hud.target.hp}
+          >
+            <div className="bar-fill" style={{ width: `${(hud.target.hp / hud.target.maxHp) * 100}%` }} />
+            <span className="bar-text">
+              {hud.target.hp} / {hud.target.maxHp}
+            </span>
+          </div>
+          <span className="target-resists">
+            Armure {hud.target.armor} · Résistance magique {hud.target.magicResist}
+          </span>
+        </section>
+      )}
+
+      {hud.respawnIn !== null && (
+        <div className="death-veil">
+          <div className="death-banner">
+            <span className="death-title" role="status">
+              Vous êtes tombé
+            </span>
+            <span className="death-timer">Retour dans {hud.respawnIn} s</span>
+          </div>
+        </div>
+      )}
 
       <section className="hud-bottom" aria-label="État du champion">
         <div className="hud-identity">

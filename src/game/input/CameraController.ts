@@ -58,6 +58,13 @@ export class CameraController {
     this.locked = !this.locked;
   }
 
+  /** Place aussitôt la caméra sur un point de l'espace écran-iso (par exemple à la réapparition du héros). */
+  snapTo(p: Vec2): void {
+    this.center.x = p.x;
+    this.center.y = p.y;
+    this.clampCenter();
+  }
+
   /** `hero` : position du héros suivi, dans l'espace écran-iso. */
   update(dt: number, input: Input, hero: Vec2, viewport: Viewport): void {
     this.targetZoom = clamp(this.targetZoom * Math.exp(-input.takeWheel() * 0.0012), ZOOM_MIN, ZOOM_MAX);

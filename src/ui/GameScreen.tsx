@@ -100,7 +100,11 @@ function Controls() {
         <dt>
           <kbd>Clic droit</kbd>
         </dt>
-        <dd>Se déplacer</dd>
+        <dd>Se déplacer, ou attaquer l’ennemi visé</dd>
+        <dt>
+          <kbd>C</kbd>
+        </dt>
+        <dd>Afficher la portée d’attaque, tant que la touche est enfoncée</dd>
         <dt>
           <kbd>Q</kbd>
         </dt>

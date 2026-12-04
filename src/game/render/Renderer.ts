@@ -1,6 +1,6 @@
 import { screenAngleOfWorldDir, worldToScreen } from '../../core/iso';
 import { lerp } from '../../core/math';
-import type { Dummy, Hero, Projectile } from '../../core/entities';
+import type { Dummy, Hero, Missile, Projectile } from '../../core/entities';
 import type { Simulation } from '../../core/sim';
 import type { Atlas, AtlasFrame } from '../art/atlas';
 import type { ArenaLayout, DrawItem } from '../art/layout';
@@ -24,6 +24,11 @@ const CULL_MARGIN = 160;
 const HERO_BAR = { w: 78, h: 9, lift: 128 };
 const DUMMY_BAR = { w: 58, h: 7, lift: 112 };
 const BOLT_LIFT = 38;
+/** Le missile d'attaque de base part de la main et vise le torse : plus haut, plus petit qu'un trait de corbeau. */
+const MISSILE_LIFT = 66;
+const MISSILE_SCALE = 0.55;
+/** Nombre de segments du cercle de portée (assez pour paraître rond une fois aplati par la perspective). */
+const RANGE_SEGMENTS = 72;
 
 /** Sprite statique avec sa boîte englobante (espace écran-iso), prêt à être testé contre l'écran. */
 interface StaticSprite {
@@ -46,10 +51,17 @@ interface StaticSprite {
 type Entity =
   | { kind: 'hero'; depth: number; hero: Hero }
   | { kind: 'dummy'; depth: number; dummy: Dummy }
-  | { kind: 'projectile'; depth: number; projectile: Projectile };
+  | { kind: 'projectile'; depth: number; projectile: Projectile }
+  | { kind: 'missile'; depth: number; missile: Missile };
 
 export interface FrameInput {
   sim: Simulation;
+  /** Cible survolée par le curseur, ou null. */
+  hoverId: string | null;
+  /** Cible d'attaque du héros du joueur, ou null. */
+  targetId: string | null;
+  /** Héros dont on dessine la portée d'attaque (touche C maintenue), ou null. */
+  rangeHero: Hero | null;
   /** Part du pas de simulation en cours, entre 0 et 1 : sert à interpoler les positions. */
   alpha: number;
   camera: CameraController;
@@ -114,6 +126,7 @@ export class Renderer {
 
     const view = camera.getView(this.viewport, CULL_MARGIN);
     this.drawGround(view);
+    if (f.rangeHero) this.drawRange(f.rangeHero, f.alpha);
     this.drawWorld(f, view);
     this.drawBars(f);
     f.effects.draw(ctx);
@@ -142,6 +155,7 @@ export class Renderer {
       x >= view.x0 && x <= view.x1 && y >= view.y0 && y <= view.y1 + 120;
 
     for (const hero of sim.heroes) {
+      if (!hero.alive) continue;
       const p = this.interp(hero.prevPos.x, hero.prevPos.y, hero.pos.x, hero.pos.y, alpha);
       if (visible(p.x, p.y)) list.push({ kind: 'hero', depth: p.y, hero });
     }
@@ -153,6 +167,10 @@ export class Renderer {
     for (const projectile of sim.projectiles) {
       const p = this.interp(projectile.prevPos.x, projectile.prevPos.y, projectile.pos.x, projectile.pos.y, alpha);
       if (visible(p.x, p.y)) list.push({ kind: 'projectile', depth: p.y + 1, projectile });
+    }
+    for (const missile of sim.missiles) {
+      const p = this.interp(missile.prevPos.x, missile.prevPos.y, missile.pos.x, missile.pos.y, alpha);
+      if (visible(p.x, p.y)) list.push({ kind: 'missile', depth: p.y + 1, missile });
     }
     list.sort((a, b) => a.depth - b.depth);
 
@@ -193,6 +211,9 @@ export class Renderer {
       case 'projectile':
         this.drawProjectile(e.projectile, f.alpha);
         break;
+      case 'missile':
+        this.drawMissile(e.missile, f.alpha);
+        break;
     }
   }
 
@@ -201,6 +222,7 @@ export class Renderer {
     const footprint = h.radius * Math.SQRT2;
     this.sprite('shadow', p.x, p.y, (footprint * 1.15) / 36);
     this.sprite(h.team === 'blue' ? 'ring_blue' : 'ring_red', p.x, p.y, (footprint * 1.2) / 60);
+    this.drawTargetRing(p.x, p.y, h.radius, h.id, f);
 
     const bob = h.moving ? -Math.abs(Math.sin(f.time * 11)) * 3 : 0;
     // Le sprite tient son bâton à droite : on le retourne quand le héros regarde vers la gauche de l'écran.
@@ -211,6 +233,7 @@ export class Renderer {
   private drawDummy(d: Dummy, f: FrameInput): void {
     const p = worldToScreen(d.pos.x, d.pos.y);
     this.sprite('shadow', p.x, p.y, (d.radius * Math.SQRT2 * 1.1) / 36);
+    this.drawTargetRing(p.x, p.y, d.radius, d.id, f);
     const angle = f.effects.wobbleAngle(d.id);
     this.sprite('dummy', p.x, p.y, 1, false, angle);
   }
@@ -226,6 +249,50 @@ export class Renderer {
     ctx.globalCompositeOperation = 'lighter';
     ctx.drawImage(this.atlas.canvas, fr.x, fr.y, fr.w, fr.h, -fr.ox, -fr.oy, fr.w, fr.h);
     ctx.restore();
+  }
+
+  /** Missile d'attaque de base : le même éclat violet que le trait de corbeau, en plus petit. */
+  private drawMissile(m: Missile, alpha: number): void {
+    const { ctx } = this;
+    const fr = this.atlas.frames.bolt;
+    if (!fr) return;
+    const p = this.interp(m.prevPos.x, m.prevPos.y, m.pos.x, m.pos.y, alpha);
+    ctx.save();
+    ctx.translate(p.x, p.y - MISSILE_LIFT);
+    ctx.rotate(screenAngleOfWorldDir(m.dir.x, m.dir.y));
+    ctx.scale(MISSILE_SCALE, MISSILE_SCALE);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(this.atlas.canvas, fr.x, fr.y, fr.w, fr.h, -fr.ox, -fr.oy, fr.w, fr.h);
+    ctx.restore();
+  }
+
+  /** Anneau rouge sous la cible attaquée (qui pulse) ou sous la cible survolée (plus discret). */
+  private drawTargetRing(x: number, y: number, radius: number, id: string, f: FrameInput): void {
+    const isTarget = id === f.targetId;
+    if (!isTarget && id !== f.hoverId) return;
+    this.ctx.globalAlpha = isTarget ? 0.8 + 0.2 * Math.sin(f.time * 7) : 0.5;
+    this.sprite('ring_red', x, y, (radius * Math.SQRT2 * 1.35) / 60);
+    this.ctx.globalAlpha = 1;
+  }
+
+  /** Cercle de portée d'attaque posé au sol : un cercle du monde, aplati par la projection isométrique. */
+  private drawRange(hero: Hero, alpha: number): void {
+    const { ctx } = this;
+    const cx = lerp(hero.prevPos.x, hero.pos.x, alpha);
+    const cy = lerp(hero.prevPos.y, hero.pos.y, alpha);
+    ctx.beginPath();
+    for (let i = 0; i <= RANGE_SEGMENTS; i++) {
+      const a = (i / RANGE_SEGMENTS) * Math.PI * 2;
+      const s = worldToScreen(cx + Math.cos(a) * hero.attackRange, cy + Math.sin(a) * hero.attackRange);
+      if (i === 0) ctx.moveTo(s.x, s.y);
+      else ctx.lineTo(s.x, s.y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(235, 227, 208, 0.05)';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(235, 227, 208, 0.6)';
+    ctx.stroke();
   }
 
   /** Dessine une frame de l'atlas ancrée en (x, y), éventuellement retournée ou penchée. */
@@ -251,6 +318,7 @@ export class Renderer {
 
   private drawBars(f: FrameInput): void {
     for (const hero of f.sim.heroes) {
+      if (!hero.alive) continue;
       const p = this.interp(hero.prevPos.x, hero.prevPos.y, hero.pos.x, hero.pos.y, f.alpha);
       const x = p.x - HERO_BAR.w / 2;
       const y = p.y - HERO_BAR.lift;
