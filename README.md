@@ -95,7 +95,7 @@ Vercel héberge le site statique (voir `vercel.json`). Colyseus et Supabase ne s
 Le jeu peint d'abord tout son atlas lui-même (`src/game/art/painters.ts`). Au lancement, `rendered.ts` superpose à cet atlas les sprites 3D de même nom, même taille et même point d'ancrage : cœurs de base, 6 arbres, 6 rochers, Corvane, mannequin. Le sol, les falaises, les anneaux et les effets restent procéduraux.
 
 - **Plan B** : si `public/sprites/` est introuvable, trop lent à charger (5 s) ou incohérent avec l'atlas (taille différente), le jeu démarre avec l'art procédural, sans erreur. Le jeu n'affiche rien avant d'avoir ses sprites définitifs, pour qu'on ne voie pas le style changer en cours de route.
-- **Fabrication des sprites** : les modèles sont construits par code dans `art/blender/` (aucun fichier 3D externe) et rendus en projection isométrique 2:1 par Blender, sur GitHub Actions : rien à installer sur votre PC.
+- **Fabrication des sprites** : les modèles sont construits par code dans `art/blender/` (aucun fichier 3D externe) et rendus en projection isométrique 2:1 par Blender, sur GitHub Actions : rien à installer sur votre PC. Détails et repères techniques : [`art/blender/README.md`](art/blender/README.md).
 - **Refaire les sprites** : onglet *Actions* du dépôt, workflow « Rendus Blender 3D », *Run workflow*. Il ne tourne jamais tout seul sur `main` (seulement à la main, ou sur une branche `art/**` qui modifie `art/blender/`). Le résultat est copié sur la branche `art/3d-renders-output` : récupérez-y `atlas.png` et `atlas.json`, placez-les dans `public/sprites/` et commitez.
 
 ## Tests
