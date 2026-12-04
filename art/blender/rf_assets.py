@@ -7,6 +7,8 @@ Une unité = une tuile (voir PPU dans rf_common.py).
 import math
 import random
 
+from mathutils import Vector
+
 from rf_common import box, cone, hexc, ico, jitter, material, nudge, octa
 
 S2 = math.sqrt(2.0)
@@ -171,3 +173,97 @@ def rock(variant):
     elif variant == 4:
         _crystals(rnd, -0.5, -0.3, hexc("#a56bff"))
     nudge(-0.12, 0.12)
+
+
+# =============================================================== héros et mannequin
+
+# Direction (du décor vers la caméra) : sert à tourner les visages et la cible vers le spectateur.
+TO_CAM = Vector((0.612, -0.612, 0.5)).normalized()
+TO_CAM_H = Vector((0.707, -0.707, 0.0))  # idem, à plat
+RIGHT = Vector((0.707, 0.707, 0.0))  # vers la droite de l'écran
+
+
+def _facing(v):
+    return v.to_track_quat("Z", "Y").to_euler()
+
+
+def hero():
+    """Corvane : silhouette à capuche, manteau de plumes, bâton à cristal violet."""
+    cloth = material("manteau", hexc("#2c2342"), rough=0.9)
+    cloth_l = material("capuche", hexc("#352a4f"), rough=0.9)
+    feather = material("plumes", hexc("#17121f"), rough=0.45, metal=0.25)
+    void = material("ombre_visage", (0.0, 0.0, 0.0), rough=1.0)
+    wood = material("bois", hexc("#6b5535"), rough=0.8)
+    eye = material("yeux", hexc("#ff4d6d"), rough=0.3, emit=hexc("#ff3b5c"), strength=6.0)
+    gem = material("gemme", hexc("#b050ff"), rough=0.12, emit=hexc("#b050ff"), strength=2.4)
+    trim = material("ourlet", hexc("#9a2440"), rough=0.7)
+
+    # Manteau évasé, ourlet en dents de scie.
+    cl = cone(10, 0.30, 0.12, 0.86, (0, 0, 0), cloth)
+    bottom = sorted([v for v in cl.data.vertices if v.co.z < 0.01], key=lambda v: math.atan2(v.co.y, v.co.x))
+    for i, v in enumerate(bottom):
+        if i % 2:
+            v.co.z += 0.07
+    cone(10, 0.306, 0.30, 0.03, (0, 0, 0.0), trim)
+    # Épaules en plumes.
+    cone(10, 0.23, 0.11, 0.2, (0, 0, 0.66), feather)
+    for i in range(9):
+        a = i * 2 * math.pi / 9
+        ico(0.06, (math.cos(a) * 0.17, math.sin(a) * 0.17, 0.74), feather, scale=(0.5, 0.9, 2.1), subdivisions=1, rot=(0, 0.5, a))
+    # Capuche, visage d'ombre, yeux.
+    ico(0.15, (0, 0, 0.98), cloth_l, scale=(1.0, 1.0, 1.12), subdivisions=2)
+    face = Vector((0.0, 0.0, 0.98)) + TO_CAM_H * 0.075
+    ico(0.1, tuple(face), void, scale=(1.0, 1.0, 1.1), subdivisions=2)
+    for sgn in (-1, 1):
+        p = face + TO_CAM_H * 0.075 + RIGHT * (0.038 * sgn)
+        ico(0.017, (p.x, p.y, 0.995), eye, scale=(1.3, 1.3, 0.8), subdivisions=1)
+    ico(0.02, (TO_CAM_H.x * 0.2, TO_CAM_H.y * 0.2, 0.8), eye, subdivisions=1)  # fermoir au col
+    # Bâton à droite : fût, anneau, cristal.
+    sx, sy = RIGHT.x * 0.27, RIGHT.y * 0.27
+    cone(8, 0.018, 0.016, 1.12, (sx, sy, 0), wood)
+    ico(1.0, (sx, sy, 0.62), feather, scale=(0.032, 0.032, 0.02), subdivisions=1)
+    octa(0.055, 0.055, 0.115, (sx, sy, 1.22), gem, rot=(0, 0, 0.5))
+    # Manche et main qui tient le bâton.
+    ico(0.075, (sx * 0.62, sy * 0.62, 0.6), cloth, scale=(1.0, 1.0, 1.9), subdivisions=1)
+    ico(0.04, (sx, sy, 0.5), feather, subdivisions=1)
+
+
+def dummy():
+    """Mannequin d'entraînement : poteau, traverse, torse de toile avec une cible, tête cousue."""
+    wood = material("bois_poteau", hexc("#6b4d33"), rough=0.85)
+    cloth = material("toile", hexc("#b79a6a"), rough=0.95)
+    cloth_h = material("toile_tete", hexc("#c8ad7d"), rough=0.95)
+    red = material("cible_rouge", hexc("#8a1f2a"), rough=0.7)
+    cream = material("cible_creme", hexc("#e8dcc0"), rough=0.7)
+    dirt = material("terre", hexc("#3b2c20"), rough=1.0)
+    straw = material("paille", hexc("#cfb25f"), rough=0.9)
+    dark = material("couture", hexc("#2e2216"), rough=1.0)
+    metal = material("fer", hexc("#b9b6c6"), rough=0.35, metal=0.6)
+
+    ico(0.3, (0, 0, 0.02), dirt, scale=(1.0, 1.0, 0.3), subdivisions=2)
+    for a, r in ((0.7, 0.3), (2.4, 0.27), (4.1, 0.32)):
+        ico(0.035, (math.cos(a) * r, math.sin(a) * r, 0.02), material("caillou%d" % int(a * 10), hexc("#7a6e62"), rough=0.9), scale=(1, 0.8, 0.6), subdivisions=1)
+    box(0.07, 0.07, 0.8, (0, 0, 0.0), wood, bevel=0.01)
+    # Traverse tournée vers la droite de l'écran, tampons de paille aux bouts.
+    box(0.64, 0.055, 0.055, (0, 0, 0.6), wood, bevel=0.008, rot=(0, 0, math.radians(45)))
+    for sgn in (-1, 1):
+        e = RIGHT * (0.34 * sgn)
+        ico(0.05, (e.x, e.y, 0.627), straw, scale=(1.8, 0.7, 0.7), subdivisions=1, rot=(0, 0, math.radians(45)))
+    # Torse et tête de toile.
+    ico(0.17, (0, 0, 0.46), cloth, scale=(0.86, 0.86, 1.3), subdivisions=2)
+    ico(0.1, (0, 0, 0.84), cloth_h, subdivisions=2)
+    for sgn in (-1, 1):
+        p = Vector((0, 0, 0.855)) + TO_CAM_H * 0.092 + RIGHT * (0.036 * sgn)
+        ico(0.014, (p.x, p.y, p.z), dark, scale=(1.2, 1.2, 0.7), subdivisions=1)
+    # Cible sur le devant, orientée vers la caméra.
+    n = TO_CAM
+    center = Vector((0, 0, 0.46))
+    for k, (r, m) in enumerate(((0.13, red), (0.092, cream), (0.056, red), (0.022, cream))):
+        loc = center + n * (0.158 + k * 0.004)
+        cone(18, r, r, 0.012, tuple(loc), m, rot=tuple(_facing(n)))
+    # Flèche plantée dans la cible.
+    d = Vector((0.35, -0.1, 0.55)).normalized()
+    base = center + n * 0.162 + RIGHT * 0.02
+    cone(6, 0.008, 0.008, 0.3, tuple(base), wood, rot=tuple(_facing(d)))
+    tip = base + d * 0.3
+    cone(4, 0.022, 0.0, 0.05, tuple(tip), metal, rot=tuple(_facing(d)))

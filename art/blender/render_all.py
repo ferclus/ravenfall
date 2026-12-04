@@ -25,9 +25,11 @@ import rf_common as C  # noqa: E402
 
 # nom, largeur, hauteur, ancrage x, ancrage y, ombre au sol (dx, dy, rx, ry, alpha), constructeur, échantillons
 SPRITES = [
-    dict(name="core_blue", w=400, h=410, ox=200, oy=290, shadow=(0, 8, 196, 98, 0.5), glow=(7.0, 1.4), build=lambda: A.core("blue"), samples=128),
-    dict(name="core_red", w=400, h=410, ox=200, oy=290, shadow=(0, 8, 196, 98, 0.5), glow=(7.0, 1.4), build=lambda: A.core("red"), samples=128),
+    dict(name="core_blue", w=400, h=410, ox=200, oy=290, shadow=(0, 8, 196, 98, 0.5), glow=(8.0, 1.9), build=lambda: A.core("blue"), samples=128),
+    dict(name="core_red", w=400, h=410, ox=200, oy=290, shadow=(0, 8, 196, 98, 0.5), glow=(8.0, 1.9), build=lambda: A.core("red"), samples=128),
 ]
+SPRITES.append(dict(name="hero_corvane", w=80, h=120, ox=40, oy=108, shadow=(0, 0, 36, 18, 0.0), glow=(4.0, 1.5), build=lambda: A.hero(), samples=128))
+SPRITES.append(dict(name="dummy", w=70, h=110, ox=35, oy=100, shadow=(0, 0, 30, 15, 0.0), glow=(2.0, 1.0), build=lambda: A.dummy(), samples=128))
 for _i in range(6):
     SPRITES.append(dict(name="tree_%d" % _i, w=120, h=170, ox=60, oy=140, shadow=(0, 0, 44, 22, 0.55), glow=(3.0, 1.2), build=(lambda i=_i: A.tree(i)), samples=96))
 for _i in range(6):
