@@ -9,6 +9,7 @@ import { createTraining } from '../core/training';
 import { hudStore } from '../shared/hudStore';
 import type { TargetHud } from '../shared/hudStore';
 import { buildAtlas } from './art/atlas';
+import { applyRenderedSprites } from './art/rendered';
 import { layoutArena } from './art/layout';
 import { CameraController } from './input/CameraController';
 import { Input } from './input/Input';
@@ -74,7 +75,10 @@ export class GameClient {
   readonly sim: Simulation;
   readonly hero: Hero;
   readonly camera: CameraController;
+  /** Nombre de sprites remplacés par leur rendu 3D (0 tant que le chargement n'a pas abouti, ou s'il a échoué). */
+  renderedSprites = 0;
 
+  private readonly spritesLoaded: Promise<void>;
   private readonly renderer: Renderer;
   private readonly effects: Effects;
   private readonly input: Input;
@@ -102,6 +106,10 @@ export class GameClient {
     this.hero = hero;
 
     const atlas = buildAtlas();
+    // Le chargement des rendus 3D démarre tout de suite ; la première image attend son résultat (voir start).
+    this.spritesLoaded = applyRenderedSprites(atlas).then((n) => {
+      this.renderedSprites = n;
+    });
     const layout = layoutArena(sim.map);
     this.renderer = new Renderer(canvas, atlas, layout);
     this.effects = new Effects(atlas);
@@ -121,8 +129,12 @@ export class GameClient {
   start(): void {
     if (this.running) return;
     this.running = true;
-    this.lastTime = performance.now();
-    this.rafId = requestAnimationFrame(this.frame);
+    // On n'affiche rien avant d'avoir les sprites définitifs : pas de décor qui change de style en cours de route.
+    void this.spritesLoaded.then(() => {
+      if (!this.running) return; // destroy() appelé pendant le chargement
+      this.lastTime = performance.now();
+      this.rafId = requestAnimationFrame(this.frame);
+    });
   }
 
   setPaused(paused: boolean): void {

@@ -5,6 +5,8 @@
 //   node scripts/build.mjs                construction de production (minifiée), dans dist/
 //   option --out=<dossier>                change le dossier de sortie (dist par défaut)
 //
+// Le contenu de public/ est recopié tel quel à la racine du site.
+//
 // Les outils de développement (__DEV__) n'existent que dans les constructions non minifiées :
 // ils sont supprimés du code de production.
 
@@ -41,6 +43,7 @@ const options = {
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
 await cp('index.html', `${outDir}/index.html`);
+await cp('public', outDir, { recursive: true }); // fichiers servis tels quels (sprites 3D)
 
 if (serve) {
   const ctx = await context(options);
