@@ -1,0 +1,101 @@
+name: Rendus Blender 3D
+
+# Fabrique les sprites 3D du jeu (cœur de base, arbres, rochers) avec Blender, sans rien
+# installer sur un PC : tout tourne sur GitHub Actions (gratuit sur un dépôt public).
+#
+# Se lance :
+#  - à la main : onglet Actions > ce workflow > Run workflow ;
+#  - automatiquement à chaque envoi sur une branche art/** qui touche art/blender/ ou ce fichier.
+# Ne s'exécute jamais sur main tout seul : aucun rendu inattendu, aucune dépense.
+#
+# Résultat : l'artefact « sprites-3d » (téléchargeable 14 jours) ET une copie sur la branche
+# art/3d-renders-output (écrasée à chaque rendu, jamais fusionnée dans main).
+# Aucun secret : seul le jeton intégré de GitHub Actions est utilisé, limité à ce dépôt.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['art/**']
+    paths:
+      - 'art/blender/**'
+      - '.github/workflows/blender-renders.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: blender-renders-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bibliothèques système requises par Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6
+
+      - name: Blender en cache
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: blender
+          key: blender-4.5.3-linux-x64
+
+      - name: Télécharger Blender (version LTS épinglée)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          BLENDER_VERSION=4.5.3
+          curl -fL --retry 3 -o blender.tar.xz \
+            "https://download.blender.org/release/Blender4.5/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          mkdir blender
+          tar -xf blender.tar.xz -C blender --strip-components=1
+
+      - name: Version de Blender
+        run: ./blender/blender --version
+
+      - name: Outils de montage d'image (Pillow, numpy)
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet pillow numpy
+
+      - name: Rendre les décors
+        run: |
+          mkdir -p out/raw
+          ./blender/blender -b -noaudio --python-exit-code 1 -P art/blender/render_all.py -- out/raw
+
+      - name: Monter les sprites et l'atlas
+        run: .venv/bin/python art/blender/pack.py out/raw out/pack
+
+      - name: Vérifier les fichiers produits
+        run: |
+          test -s out/pack/atlas.png
+          test -s out/pack/atlas.json
+          ls -l out/pack out/pack/sprites
+
+      - name: Publier l'artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sprites-3d
+          path: out/pack/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Copier le résultat sur la branche art/3d-renders-output
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          dest="$(mktemp -d)"
+          cp -r out/pack/. "$dest/"
+          cd "$dest"
+          git init -q -b art/3d-renders-output
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Rendus Blender du commit ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/art/3d-renders-output
