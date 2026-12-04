@@ -167,7 +167,7 @@ def rock(variant):
     if variant % 2 == 1:
         _boulder(rnd, mats, -0.4, -0.26, 0.13, 0.12, 0.1, 0.02)
     if variant == 1:
-        _crystals(rnd, 0.32, -0.22, hexc("#4fd8ff"))
+        _crystals(rnd, 0.5, -0.3, hexc("#4fd8ff"))
     elif variant == 4:
-        _crystals(rnd, -0.32, -0.22, hexc("#a56bff"))
+        _crystals(rnd, -0.5, -0.3, hexc("#a56bff"))
     nudge(-0.12, 0.12)
