@@ -171,7 +171,7 @@ def rock(variant):
     if variant == 1:
         _crystals(rnd, 0.5, -0.3, hexc("#4fd8ff"))
     elif variant == 4:
-        _crystals(rnd, -0.5, -0.3, hexc("#a56bff"))
+        _crystals(rnd, 0.15, -0.41, hexc("#a56bff"))
     nudge(-0.12, 0.12)
 
 
