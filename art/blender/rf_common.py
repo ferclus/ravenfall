@@ -163,7 +163,7 @@ def camera(w, h, ox, oy):
     scene.camera = cam
 
 
-def lights(sun_strength=3.0, fill_strength=0.8, ambient=0.5):
+def lights(sun_strength=3.0, fill_strength=0.8, ambient=0.5, rim=0.0):
     """Soleil du haut-gauche, remplissage bleuté sans ombre, ciel sombre bleuté."""
     scene = bpy.context.scene
     sun = bpy.data.lights.new("soleil", "SUN")
@@ -181,6 +181,16 @@ def lights(sun_strength=3.0, fill_strength=0.8, ambient=0.5):
     fob = bpy.data.objects.new("remplissage", fill)
     scene.collection.objects.link(fob)
     fob.rotation_euler = FILL_RAYS.to_track_quat("-Z", "Y").to_euler()
+
+    if rim > 0:
+        # Contre-jour bleuté, sans ombre : détache la silhouette d'un personnage du sol sombre.
+        back = bpy.data.lights.new("contrejour", "SUN")
+        back.energy = rim
+        back.color = (0.55, 0.5, 1.0)
+        back.use_shadow = False
+        bob = bpy.data.objects.new("contrejour", back)
+        scene.collection.objects.link(bob)
+        bob.rotation_euler = Vector((0.55, -0.55, -0.35)).to_track_quat("-Z", "Y").to_euler()
 
     world = bpy.data.worlds.new("ciel")
     world.use_nodes = True

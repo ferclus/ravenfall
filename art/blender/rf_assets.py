@@ -189,12 +189,12 @@ def _facing(v):
 
 def hero():
     """Corvane : silhouette à capuche, manteau de plumes, bâton à cristal violet."""
-    cloth = material("manteau", hexc("#2c2342"), rough=0.9)
-    cloth_l = material("capuche", hexc("#352a4f"), rough=0.9)
-    feather = material("plumes", hexc("#17121f"), rough=0.45, metal=0.25)
+    cloth = material("manteau", hexc("#382c54"), rough=0.9)
+    cloth_l = material("capuche", hexc("#43366a"), rough=0.9)
+    feather = material("plumes", hexc("#241b33"), rough=0.45, metal=0.25)
     void = material("ombre_visage", (0.0, 0.0, 0.0), rough=1.0)
     wood = material("bois", hexc("#6b5535"), rough=0.8)
-    eye = material("yeux", hexc("#ff4d6d"), rough=0.3, emit=hexc("#ff3b5c"), strength=6.0)
+    eye = material("yeux", hexc("#ff4d6d"), rough=0.3, emit=hexc("#ff3b5c"), strength=9.0)
     gem = material("gemme", hexc("#b050ff"), rough=0.12, emit=hexc("#b050ff"), strength=2.4)
     trim = material("ourlet", hexc("#9a2440"), rough=0.7)
 
@@ -216,7 +216,7 @@ def hero():
     ico(0.1, tuple(face), void, scale=(1.0, 1.0, 1.1), subdivisions=2)
     for sgn in (-1, 1):
         p = face + TO_CAM_H * 0.075 + RIGHT * (0.038 * sgn)
-        ico(0.017, (p.x, p.y, 0.995), eye, scale=(1.3, 1.3, 0.8), subdivisions=1)
+        ico(0.026, (p.x, p.y, 0.995), eye, scale=(1.3, 1.3, 0.8), subdivisions=1)
     ico(0.02, (TO_CAM_H.x * 0.2, TO_CAM_H.y * 0.2, 0.8), eye, subdivisions=1)  # fermoir au col
     # Bâton à droite : fût, anneau, cristal.
     sx, sy = RIGHT.x * 0.27, RIGHT.y * 0.27
