@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { CHAMPIONS, CORVANE } from '../src/core/abilities';
+import type { ChampionDef } from '../src/core/abilities';
 import { buildArena, ARENA_SIZE } from '../src/core/arena';
 import { circleOverlapsBlocked, moveCircle, segmentClear } from '../src/core/collision';
 import { TILE_SIZE, screenToWorld, worldToScreen } from '../src/core/iso';
@@ -190,7 +192,21 @@ test('simulation : commandes invalides rejetées', () => {
   assert.deepEqual(sim.apply({ type: 'move', heroId: 'inconnu', target: { x: 0, y: 0 } }), { ok: false, reason: 'unknown_hero' });
   assert.deepEqual(sim.apply({ type: 'move', heroId: hero.id, target: { x: NaN, y: 0 } }), { ok: false, reason: 'invalid' });
   assert.deepEqual(sim.apply({ type: 'cast', heroId: hero.id, slot: 'Q', aim: { x: Infinity, y: 0 } }), { ok: false, reason: 'invalid' });
-  assert.deepEqual(sim.apply({ type: 'cast', heroId: hero.id, slot: 'W', aim: { x: 0, y: 0 } }), { ok: false, reason: 'no_ability' });
+});
+
+test('simulation : un champion qui n’a pas la compétence demandée la voit refusée', () => {
+  const partial: ChampionDef = { ...CORVANE, id: 'test-partiel', abilities: { Q: CORVANE.abilities.Q } };
+  (CHAMPIONS as Record<string, ChampionDef>)[partial.id] = partial;
+  try {
+    const sim = new Simulation(arena);
+    const hero = sim.spawnHero(partial.id, 'blue');
+    for (const slot of ['W', 'E', 'R'] as const) {
+      assert.deepEqual(sim.apply({ type: 'cast', heroId: hero.id, slot, aim: { x: 0, y: 0 } }), { ok: false, reason: 'no_ability' });
+    }
+    assert.equal(hero.mana, hero.maxMana, 'un refus ne coûte rien');
+  } finally {
+    delete (CHAMPIONS as Record<string, ChampionDef>)[partial.id];
+  }
 });
 
 test('compétence Q : coûte du mana, se recharge et refuse un second lancer immédiat', () => {

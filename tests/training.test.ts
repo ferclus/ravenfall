@@ -65,13 +65,3 @@ test('entraînement : une compétence en recharge est refusée', () => {
   const second = sim.apply({ type: 'cast', heroId: hero.id, slot: 'Q', aim: sim.dummies[0].pos });
   assert.deepEqual(second, { ok: false, reason: 'cooldown' });
 });
-
-test('entraînement : les compétences W, E et R n’existent pas encore et sont refusées proprement', () => {
-  const { sim, hero } = createTraining();
-  for (const slot of ['W', 'E', 'R'] as const) {
-    assert.deepEqual(sim.apply({ type: 'cast', heroId: hero.id, slot, aim: sim.dummies[0].pos }), {
-      ok: false,
-      reason: 'no_ability',
-    });
-  }
-});

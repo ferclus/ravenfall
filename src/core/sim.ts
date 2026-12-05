@@ -1,9 +1,9 @@
 import { ABILITY_SLOTS, CHAMPIONS } from './abilities';
-import type { AbilitySlot } from './abilities';
+import type { AbilitySlot, SlowDef } from './abilities';
 import { moveCircle } from './collision';
-import { inAttackRange, mitigate } from './combat';
+import { effectiveMoveSpeed, inAttackRange, mitigate } from './combat';
 import type { DamageType } from './combat';
-import type { Combatant, Dummy, Hero, Missile, Projectile } from './entities';
+import type { Combatant, Dummy, Hero, Missile, Projectile, Zone } from './entities';
 import type { ArenaMap, Team } from './map';
 import { normalize } from './math';
 import type { Vec2 } from './math';
@@ -32,12 +32,15 @@ const REPATH_INTERVAL = 0.25;
 const DUMMY_REGEN_DELAY = 4;
 const DUMMY_RADIUS = 28;
 const DUMMY_MAX_HP = 500;
+/** Un bond vers un point très proche reste un vrai bond : distance minimale parcourue. */
+const MIN_DASH = 100;
 
 export type Command =
   | { type: 'move'; heroId: string; target: Vec2 }
   | { type: 'stop'; heroId: string }
   | { type: 'attack'; heroId: string; targetId: string }
-  | { type: 'cast'; heroId: string; slot: AbilitySlot; aim: Vec2 };
+  /** `targetId` : la cible choisie, pour les compétences qui en demandent une. */
+  | { type: 'cast'; heroId: string; slot: AbilitySlot; aim: Vec2; targetId?: string };
 
 export type CommandFailure =
   | 'unknown_hero'
@@ -47,6 +50,7 @@ export type CommandFailure =
   | 'no_ability'
   | 'cooldown'
   | 'no_mana'
+  | 'out_of_range'
   | 'no_path';
 
 export type CommandResult = { ok: true } | { ok: false; reason: CommandFailure };
@@ -56,8 +60,14 @@ export type SimEvent =
   | { type: 'attack'; attackerId: string; targetId: string }
   | { type: 'projectile_spawn'; id: string; abilityId: string }
   | { type: 'projectile_end'; id: string; pos: Vec2; reason: 'hit' | 'wall' | 'range' }
-  | { type: 'missile_spawn'; id: string }
+  | { type: 'missile_spawn'; id: string; abilityId: string | null }
   | { type: 'missile_end'; id: string; pos: Vec2; reason: 'hit' | 'lost' }
+  | { type: 'dash'; heroId: string; from: Vec2; to: Vec2 }
+  | { type: 'dash_end'; heroId: string; pos: Vec2 }
+  | { type: 'zone_spawn'; id: string; abilityId: string; pos: Vec2; radius: number; delay: number }
+  | { type: 'zone_end'; id: string; abilityId: string; pos: Vec2; radius: number; hits: number }
+  | { type: 'slow'; targetId: string; amount: number; duration: number }
+  | { type: 'passive'; heroId: string; targetId: string }
   | { type: 'damage'; targetId: string; amount: number; damageType: DamageType; pos: Vec2; sourceId: string | null }
   | { type: 'death'; id: string; killerId: string | null }
   | { type: 'respawn'; id: string };
@@ -78,6 +88,7 @@ export class Simulation {
   readonly dummies: Dummy[] = [];
   readonly projectiles: Projectile[] = [];
   readonly missiles: Missile[] = [];
+  readonly zones: Zone[] = [];
   /** Temps de simulation écoulé, en secondes. */
   time = 0;
 
@@ -126,6 +137,11 @@ export class Simulation {
       repathIn: 0,
       kills: 0,
       deaths: 0,
+      dash: null,
+      slows: [],
+      passiveStacks: 0,
+      passiveTargetId: null,
+      passiveTimer: 0,
     };
     this.heroes.push(hero);
     return hero;
@@ -199,43 +215,121 @@ export class Simulation {
       }
       case 'cast': {
         if (!finite(cmd.aim) || !ABILITY_SLOTS.includes(cmd.slot)) return { ok: false, reason: 'invalid' };
-        return this.cast(hero, cmd.slot, cmd.aim);
+        return this.cast(hero, cmd.slot, cmd.aim, cmd.targetId);
       }
     }
   }
 
-  private cast(hero: Hero, slot: AbilitySlot, aim: Vec2): CommandResult {
+  private cast(hero: Hero, slot: AbilitySlot, aim: Vec2, targetId: string | undefined): CommandResult {
     const def = CHAMPIONS[hero.championId]?.abilities[slot];
     if (!def) return { ok: false, reason: 'no_ability' };
     if (hero.cooldowns[slot] > 0) return { ok: false, reason: 'cooldown' };
     if (hero.mana < def.manaCost) return { ok: false, reason: 'no_mana' };
 
     let dir = normalize({ x: aim.x - hero.pos.x, y: aim.y - hero.pos.y });
+
+    // Une compétence ciblée se vérifie avant tout paiement : un refus ne coûte ni mana ni recharge.
+    let target: Combatant | undefined;
+    if (def.kind === 'targeted') {
+      target = typeof targetId === 'string' ? this.getCombatant(targetId) : undefined;
+      if (!target || !target.alive || target.team === hero.team) return { ok: false, reason: 'invalid_target' };
+      if (!inAttackRange(hero.pos, def.range, target)) return { ok: false, reason: 'out_of_range' };
+      dir = normalize({ x: target.pos.x - hero.pos.x, y: target.pos.y - hero.pos.y });
+    }
     if (dir.x === 0 && dir.y === 0) dir = { x: Math.cos(hero.facing), y: Math.sin(hero.facing) };
 
     hero.mana -= def.manaCost;
     hero.cooldowns[slot] = def.cooldown;
     hero.facing = Math.atan2(dir.y, dir.x);
-
-    const origin = { x: hero.pos.x + dir.x * hero.radius, y: hero.pos.y + dir.y * hero.radius };
-    const projectile: Projectile = {
-      id: `proj-${this.nextId++}`,
-      abilityId: def.id,
-      ownerId: hero.id,
-      team: hero.team,
-      pos: origin,
-      prevPos: { x: origin.x, y: origin.y },
-      dir,
-      speed: def.speed,
-      radius: def.radius,
-      damage: def.damage,
-      damageType: def.damageType,
-      range: def.range,
-      traveled: 0,
-    };
-    this.projectiles.push(projectile);
     this.events.push({ type: 'cast', heroId: hero.id, slot, dir });
-    this.events.push({ type: 'projectile_spawn', id: projectile.id, abilityId: def.id });
+
+    switch (def.kind) {
+      case 'skillshot': {
+        const origin = { x: hero.pos.x + dir.x * hero.radius, y: hero.pos.y + dir.y * hero.radius };
+        const projectile: Projectile = {
+          id: `proj-${this.nextId++}`,
+          abilityId: def.id,
+          ownerId: hero.id,
+          team: hero.team,
+          pos: origin,
+          prevPos: { x: origin.x, y: origin.y },
+          dir,
+          speed: def.speed,
+          radius: def.radius,
+          damage: def.damage,
+          damageType: def.damageType,
+          range: def.range,
+          traveled: 0,
+        };
+        this.projectiles.push(projectile);
+        this.events.push({ type: 'projectile_spawn', id: projectile.id, abilityId: def.id });
+        break;
+      }
+      case 'dash': {
+        const wanted = Math.hypot(aim.x - hero.pos.x, aim.y - hero.pos.y);
+        const distance = wanted < 1 ? def.distance : Math.min(def.distance, Math.max(MIN_DASH, wanted));
+        hero.dash = { dir, remaining: distance, speed: def.speed };
+        // Le trajet en cours part de l'ancienne position : on le laisse de côté ; la poursuite, elle, reprend après le bond.
+        hero.path = [];
+        hero.repathIn = 0;
+        this.events.push({
+          type: 'dash',
+          heroId: hero.id,
+          from: { x: hero.pos.x, y: hero.pos.y },
+          to: { x: hero.pos.x + dir.x * distance, y: hero.pos.y + dir.y * distance },
+        });
+        break;
+      }
+      case 'zone': {
+        const wanted = Math.hypot(aim.x - hero.pos.x, aim.y - hero.pos.y);
+        const reach = Math.min(wanted, def.range);
+        const zone: Zone = {
+          id: `zone-${this.nextId++}`,
+          abilityId: def.id,
+          ownerId: hero.id,
+          team: hero.team,
+          pos: { x: hero.pos.x + dir.x * reach, y: hero.pos.y + dir.y * reach },
+          radius: def.radius,
+          delay: def.delay,
+          remaining: def.delay,
+          damage: def.damage,
+          damageType: def.damageType,
+          slow: def.slow ?? null,
+        };
+        this.zones.push(zone);
+        this.events.push({
+          type: 'zone_spawn',
+          id: zone.id,
+          abilityId: def.id,
+          pos: { x: zone.pos.x, y: zone.pos.y },
+          radius: zone.radius,
+          delay: zone.delay,
+        });
+        break;
+      }
+      case 'targeted': {
+        if (!target) break; // impossible : validé plus haut
+        const origin = { x: hero.pos.x + dir.x * hero.radius, y: hero.pos.y + dir.y * hero.radius };
+        const missile: Missile = {
+          id: `missile-${this.nextId++}`,
+          abilityId: def.id,
+          ownerId: hero.id,
+          team: hero.team,
+          targetId: target.id,
+          pos: origin,
+          prevPos: { x: origin.x, y: origin.y },
+          dir,
+          speed: def.speed,
+          damage: def.damage,
+          damageType: def.damageType,
+          missingHpRatio: def.missingHpRatio,
+          bonus: null,
+        };
+        this.missiles.push(missile);
+        this.events.push({ type: 'missile_spawn', id: missile.id, abilityId: def.id });
+        break;
+      }
+    }
     return { ok: true };
   }
 
@@ -255,6 +349,7 @@ export class Simulation {
     for (const hero of this.heroes) this.updateHero(hero, dt);
     this.updateProjectiles(dt);
     this.updateMissiles(dt);
+    this.updateZones(dt);
     for (const dummy of this.dummies) this.updateDummy(dummy, dt);
     this.time += dt;
   }
@@ -283,8 +378,14 @@ export class Simulation {
     hero.attackTimer = Math.max(0, hero.attackTimer - dt);
     hero.hp = Math.min(hero.maxHp, hero.hp + hero.hpRegen * dt);
     hero.mana = Math.min(hero.maxMana, hero.mana + hero.manaRegen * dt);
+    this.updateStatuses(hero, dt);
 
     hero.moving = false;
+    // Pendant un bond, le héros ne contrôle plus ses déplacements ni ses attaques.
+    if (hero.dash) {
+      this.updateDash(hero, dt);
+      return;
+    }
     this.updateAttack(hero, dt);
     if (hero.path.length === 0) {
       hero.stuckTime = 0;
@@ -295,7 +396,7 @@ export class Simulation {
     const dx = wp.x - hero.pos.x;
     const dy = wp.y - hero.pos.y;
     const d = Math.hypot(dx, dy);
-    const step = hero.moveSpeed * dt;
+    const step = effectiveMoveSpeed(hero) * dt;
     const reaches = d <= step;
     const mx = reaches ? dx : (dx / d) * step;
     const my = reaches ? dy : (dy / d) * step;
@@ -361,9 +462,12 @@ export class Simulation {
     hero.attackTimer = 1 / hero.attackSpeed;
     this.events.push({ type: 'attack', attackerId: hero.id, targetId: target.id });
 
+    const bonus = this.advancePassive(hero, target);
+
     // Corps à corps : le coup touche tout de suite.
     if (hero.missileSpeed <= 0) {
       this.dealDamage(target, hero.attackDamage, 'physical', hero.id);
+      if (bonus && target.alive) this.dealDamage(target, bonus.damage, bonus.type, hero.id);
       return;
     }
 
@@ -371,6 +475,7 @@ export class Simulation {
     const origin = { x: hero.pos.x + dir.x * hero.radius, y: hero.pos.y + dir.y * hero.radius };
     const missile: Missile = {
       id: `missile-${this.nextId++}`,
+      abilityId: null,
       ownerId: hero.id,
       team: hero.team,
       targetId: target.id,
@@ -380,9 +485,105 @@ export class Simulation {
       speed: hero.missileSpeed,
       damage: hero.attackDamage,
       damageType: 'physical',
+      missingHpRatio: 0,
+      bonus,
     };
     this.missiles.push(missile);
-    this.events.push({ type: 'missile_spawn', id: missile.id });
+    this.events.push({ type: 'missile_spawn', id: missile.id, abilityId: null });
+  }
+
+  /**
+   * Passive « tous les N coups » : compte les attaques consécutives sur la même cible.
+   * Renvoie les dégâts supplémentaires de ce coup si le cycle vient de se terminer, sinon null.
+   */
+  private advancePassive(hero: Hero, target: Combatant): { damage: number; type: DamageType } | null {
+    const passive = CHAMPIONS[hero.championId]?.passive;
+    if (!passive) return null;
+    const continuing = hero.passiveTargetId === target.id && hero.passiveTimer > 0;
+    hero.passiveStacks = continuing ? hero.passiveStacks + 1 : 1;
+    hero.passiveTargetId = target.id;
+    hero.passiveTimer = passive.window;
+    if (hero.passiveStacks < passive.hits) return null;
+    this.resetPassive(hero);
+    this.events.push({ type: 'passive', heroId: hero.id, targetId: target.id });
+    return { damage: passive.bonusDamage, type: passive.damageType };
+  }
+
+  private resetPassive(hero: Hero): void {
+    hero.passiveStacks = 0;
+    hero.passiveTargetId = null;
+    hero.passiveTimer = 0;
+  }
+
+  // ------------------------------------------------- bond, états et zones
+
+  private updateDash(hero: Hero, dt: number): void {
+    const dash = hero.dash;
+    if (!dash) return;
+    const step = Math.min(dash.speed * dt, dash.remaining);
+    const next = moveCircle(this.map, hero.pos, { x: dash.dir.x * step, y: dash.dir.y * step }, hero.radius);
+    const moved = Math.hypot(next.x - hero.pos.x, next.y - hero.pos.y);
+    hero.pos.x = next.x;
+    hero.pos.y = next.y;
+    hero.moving = moved > 1e-6;
+    dash.remaining -= step;
+    // Le bond s'arrête quand la distance est parcourue, ou quand un obstacle retient le héros.
+    if (dash.remaining <= 1e-6 || moved < step * 0.5) {
+      hero.dash = null;
+      hero.moving = false;
+      this.events.push({ type: 'dash_end', heroId: hero.id, pos: { x: hero.pos.x, y: hero.pos.y } });
+    }
+  }
+
+  /** Fait vieillir les ralentissements et le cycle de la passive. */
+  private updateStatuses(hero: Hero, dt: number): void {
+    if (hero.slows.length > 0) {
+      for (const slow of hero.slows) slow.remaining -= dt;
+      hero.slows = hero.slows.filter((slow) => slow.remaining > 0);
+    }
+    if (hero.passiveTimer > 0) {
+      hero.passiveTimer -= dt;
+      if (hero.passiveTimer <= 0) this.resetPassive(hero);
+    }
+  }
+
+  /** Un ralentissement de la même compétence ne s'empile pas : il est rafraîchi. */
+  private applySlow(target: Combatant, slow: SlowDef, abilityId: string): void {
+    if (target.kind !== 'hero' || !target.alive) return;
+    const existing = target.slows.find((s) => s.abilityId === abilityId);
+    if (existing) {
+      existing.amount = slow.amount;
+      existing.remaining = slow.duration;
+    } else {
+      target.slows.push({ amount: slow.amount, remaining: slow.duration, abilityId });
+    }
+    this.events.push({ type: 'slow', targetId: target.id, amount: slow.amount, duration: slow.duration });
+  }
+
+  /** Les zones éclatent à la fin de leur délai et touchent tous les ennemis dedans, même si leur lanceur est tombé. */
+  private updateZones(dt: number): void {
+    for (let i = this.zones.length - 1; i >= 0; i--) {
+      const zone = this.zones[i];
+      zone.remaining -= dt;
+      if (zone.remaining > 0) continue;
+      this.zones.splice(i, 1);
+
+      const inside = [...this.heroes, ...this.dummies].filter(
+        (c) => c.alive && c.team !== zone.team && Math.hypot(c.pos.x - zone.pos.x, c.pos.y - zone.pos.y) <= zone.radius + c.radius,
+      );
+      for (const c of inside) {
+        this.dealDamage(c, zone.damage, zone.damageType, zone.ownerId);
+        if (zone.slow) this.applySlow(c, zone.slow, zone.abilityId);
+      }
+      this.events.push({
+        type: 'zone_end',
+        id: zone.id,
+        abilityId: zone.abilityId,
+        pos: { x: zone.pos.x, y: zone.pos.y },
+        radius: zone.radius,
+        hits: inside.length,
+      });
+    }
   }
 
   /** Les missiles suivent leur cible, traversent les obstacles et ne ratent jamais ; si la cible meurt avant, ils disparaissent. */
@@ -408,7 +609,9 @@ export class Simulation {
         m.pos.y = target.pos.y;
         this.events.push({ type: 'missile_end', id: m.id, pos: { x: m.pos.x, y: m.pos.y }, reason: 'hit' });
         this.missiles.splice(i, 1);
-        this.dealDamage(target, m.damage, m.damageType, m.ownerId);
+        const missing = target.maxHp - target.hp;
+        this.dealDamage(target, m.damage + m.missingHpRatio * missing, m.damageType, m.ownerId);
+        if (m.bonus && target.alive) this.dealDamage(target, m.bonus.damage, m.bonus.type, m.ownerId);
         continue;
       }
       m.dir.x = dx / d;
@@ -452,6 +655,9 @@ export class Simulation {
       target.path = [];
       target.attackTarget = null;
       target.moving = false;
+      target.dash = null;
+      target.slows = [];
+      this.resetPassive(target);
     } else {
       target.respawnIn = DUMMY_RESPAWN;
     }
@@ -474,6 +680,9 @@ export class Simulation {
     hero.path = [];
     hero.attackTarget = null;
     hero.attackTimer = 0;
+    hero.dash = null;
+    hero.slows = [];
+    this.resetPassive(hero);
     this.events.push({ type: 'respawn', id: hero.id });
   }
 

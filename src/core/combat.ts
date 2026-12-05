@@ -38,3 +38,13 @@ export function mitigate(amount: number, type: DamageType, armor: number, magicR
 export function inAttackRange(from: Vec2, range: number, target: { pos: Vec2; radius: number }): boolean {
   return Math.hypot(target.pos.x - from.x, target.pos.y - from.y) <= range + target.radius;
 }
+
+/** Plus fort ralentissement possible : un héros ralenti garde au moins 10 % de sa vitesse. */
+const MAX_SLOW = 0.9;
+
+/** Vitesse de déplacement réelle d'un héros, ralentissements compris (ils ne s'additionnent pas : le plus fort compte). */
+export function effectiveMoveSpeed(hero: { moveSpeed: number; slows: readonly { amount: number }[] }): number {
+  let strongest = 0;
+  for (const slow of hero.slows) strongest = Math.max(strongest, slow.amount);
+  return hero.moveSpeed * (1 - Math.min(MAX_SLOW, strongest));
+}
