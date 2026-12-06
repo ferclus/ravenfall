@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { CHAMPIONS } from '../src/core/abilities';
 import { buildArena } from '../src/core/arena';
 import { clearShot } from '../src/core/bot';
 import { LANES, laneForSlot, laneWaypoints } from '../src/core/lanes';
@@ -161,9 +162,11 @@ test('un bot ne triche pas : jamais de mana négatif ni de compétence avant la 
     m.tick();
     for (const e of m.sim.drainEvents()) {
       if (e.type !== 'cast') continue;
-      const prev = lastCast.get(e.heroId);
-      if (prev !== undefined) assert.ok(m.sim.time - prev >= 3.5 - 2 * TICK_DT, `${e.heroId} relance Q trop tôt`);
-      lastCast.set(e.heroId, m.sim.time);
+      const key = `${e.heroId}/${e.slot}`;
+      const cooldown = CHAMPIONS[m.sim.getHero(e.heroId)!.championId].abilities[e.slot]!.cooldown;
+      const prev = lastCast.get(key);
+      if (prev !== undefined) assert.ok(m.sim.time - prev >= cooldown - 2 * TICK_DT, `${key} relancée trop tôt`);
+      lastCast.set(key, m.sim.time);
     }
     for (const h of m.sim.heroes) assert.ok(h.mana >= 0, `${h.id} mana négatif`);
   }
@@ -201,6 +204,85 @@ test('un bot mort repart du début de sa voie après sa réapparition', () => {
   assert.ok(Math.hypot(hero.pos.x - hero.spawn.x, hero.pos.y - hero.spawn.y) < 200);
   run(m, 5);
   assert.ok(Math.hypot(hero.pos.x - hero.spawn.x, hero.pos.y - hero.spawn.y) > 300, 'le bot est resté planté à la base');
+});
+
+// ------------------------------------------------------- kit complet des bots
+
+/** Deux héros face à face au centre de la carte, tous les autres écartés : on observe un seul duel. */
+function duel(seed: number, gap = { x: 400, y: -300 }) {
+  const m = new Match({ roster: buildRoster('3v3', [], mulberry32(seed)), seed });
+  const blue = m.sim.heroes.find((h) => h.team === 'blue')!;
+  const red = m.sim.heroes.find((h) => h.team === 'red')!;
+  for (const h of m.sim.heroes) {
+    if (h === blue || h === red) continue;
+    h.alive = false;
+    h.hp = 0;
+    h.respawnIn = 1e9;
+  }
+  const far = { x: 38 * 64, y: 38 * 64 };
+  blue.pos.x = blue.prevPos.x = far.x;
+  blue.pos.y = blue.prevPos.y = far.y;
+  red.pos.x = red.prevPos.x = far.x + gap.x;
+  red.pos.y = red.prevPos.y = far.y + gap.y;
+  return { m, blue, red };
+}
+
+function collect(m: Match, seconds: number) {
+  const events: ReturnType<Match['sim']['drainEvents']> = [];
+  for (let i = 0; i < Math.round(seconds / TICK_DT); i++) {
+    m.tick();
+    events.push(...m.sim.drainEvents());
+  }
+  return events;
+}
+
+test('kit des bots : la zone (E) est posée sur un ennemi à portée', () => {
+  const { m, red } = duel(11);
+  red.cooldowns.E = 99; // seule la zone du bleu nous intéresse
+  const events = collect(m, 3);
+  assert.ok(events.some((e) => e.type === 'zone_spawn'), 'aucune zone posée');
+});
+
+test('kit des bots : l\'ultime ciblé (R) achève un ennemi presque mort', () => {
+  const { m, red } = duel(12);
+  red.cooldowns.R = 99;
+  red.hp = 100;
+  const events = collect(m, 2);
+  const ultimates = events.filter((e) => e.type === 'missile_spawn' && e.abilityId === 'corvane-r');
+  assert.equal(ultimates.length, 1);
+});
+
+test('kit des bots : l\'ultime est gardé tant que l\'ennemi est en pleine forme', () => {
+  const { m, red } = duel(13);
+  red.cooldowns.R = 99;
+  const events = collect(m, 1.5);
+  assert.equal(events.filter((e) => e.type === 'missile_spawn' && e.abilityId === 'corvane-r').length, 0);
+});
+
+test('kit des bots : un bot en repli bondit pour fuir', () => {
+  const { m, blue, red } = duel(14, { x: 350, y: -250 });
+  blue.hp = blue.maxHp * 0.15;
+  red.cooldowns.W = 99;
+  const events = collect(m, 2);
+  assert.ok(events.some((e) => e.type === 'dash' && e.heroId === blue.id), 'pas de bond');
+});
+
+test('kit des bots : en 90 s de combat, aucun ordre de compétence n\'est refusé', () => {
+  const m = new Match({ roster: buildRoster('5v5', [], mulberry32(15)), seed: 15 });
+  const refused = new Map<string, number>();
+  const apply = m.sim.apply.bind(m.sim);
+  m.sim.apply = (cmd) => {
+    const result = apply(cmd);
+    if (cmd.type === 'cast' && !result.ok) refused.set(result.reason, (refused.get(result.reason) ?? 0) + 1);
+    return result;
+  };
+  const slots = new Set<string>();
+  for (let i = 0; i < 60 * 90; i++) {
+    m.tick();
+    for (const e of m.sim.drainEvents()) if (e.type === 'cast') slots.add(e.slot);
+  }
+  assert.deepEqual([...refused], [], `ordres refusés : ${JSON.stringify([...refused])}`);
+  assert.ok(slots.has('Q') && slots.has('E'), `compétences utilisées : ${[...slots].join(',')}`);
 });
 
 test('tir : un mur coupe la ligne de visée', () => {

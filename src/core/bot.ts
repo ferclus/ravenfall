@@ -1,4 +1,6 @@
 import { ABILITY_SLOTS, CHAMPIONS } from './abilities';
+import type { AbilityDef } from './abilities';
+import { mitigate } from './combat';
 import type { Hero } from './entities';
 import { laneWaypoints } from './lanes';
 import type { Lane } from './lanes';
@@ -16,6 +18,9 @@ import type { Simulation } from './sim';
  *
  * Comportement : suivre sa voie vers la base adverse, engager l'ennemi le plus proche,
  * lancer ses compétences en visant devant la cible, se replier quand sa vie est basse.
+ * Chaque type de compétence a son usage : le trait (skillshot) part dès que la ligne est libre,
+ * la zone est posée devant la cible en tenant compte de son délai, l'ultime ciblé est gardé pour
+ * achever un ennemi, et le bond sert à fuir.
  */
 
 export type Difficulty = 'easy' | 'normal';
@@ -29,11 +34,13 @@ export interface BotSkill {
   retreatBelow: number;
   /** Il repart au combat à partir de cette fraction de vie. */
   resumeAbove: number;
+  /** Chance, à chaque occasion, d'utiliser une compétence autre que la première (zone, ultime, bond). */
+  kitUse: number;
 }
 
 export const SKILLS: Readonly<Record<Difficulty, BotSkill>> = {
-  easy: { reactionS: 0.55, aimError: 0.22, retreatBelow: 0.2, resumeAbove: 0.5 },
-  normal: { reactionS: 0.3, aimError: 0.09, retreatBelow: 0.28, resumeAbove: 0.6 },
+  easy: { reactionS: 0.55, aimError: 0.22, retreatBelow: 0.2, resumeAbove: 0.5, kitUse: 0.45 },
+  normal: { reactionS: 0.3, aimError: 0.09, retreatBelow: 0.28, resumeAbove: 0.6, kitUse: 1 },
 };
 
 /** Distance à laquelle un ennemi attire l'attention d'un bot. */
@@ -42,6 +49,8 @@ const AGGRO_RANGE = 900;
 const LEASH_RANGE = 1250;
 /** Un ennemi plus proche que cela pousse un bot en difficulté à se replier. */
 const DANGER_RANGE = 1000;
+/** Un bot en repli bondit si l'ennemi est plus près que cela. */
+const DASH_DANGER_RANGE = 700;
 /** Distance à partir de laquelle un point de passage est considéré comme atteint. */
 const ARRIVE = 260;
 /** Pas d'échantillonnage pour vérifier qu'aucun mur ne coupe un tir. */
@@ -74,6 +83,11 @@ export function clearShot(map: ArenaMap, from: Vec2, to: Vec2): boolean {
     if (map.isBlockedAt(from.x + dx * t, from.y + dy * t)) return false;
   }
   return true;
+}
+
+/** Vrai si `enemy` est à portée d'une compétence ciblée (même règle que la simulation : le rayon de la cible compte). */
+function inRange(hero: Hero, enemy: Hero, range: number): boolean {
+  return Math.hypot(enemy.pos.x - hero.pos.x, enemy.pos.y - hero.pos.y) <= range + enemy.radius;
 }
 
 export class BotController {
@@ -146,11 +160,12 @@ export class BotController {
       bot.goal = null;
     }
 
-    // Une compétence prête part toujours si elle a une cible, même en repli.
+    // Une compétence prête part si elle a une cible, même en repli.
     if (enemy !== null) this.castSkills(bot, hero, enemy);
 
     if (bot.retreating) {
       this.retreat(bot, hero);
+      if (enemy !== null) this.escapeDash(bot, hero, enemy);
       return;
     }
     if (enemy !== null) {
@@ -186,35 +201,86 @@ export class BotController {
 
   // -------------------------------------------------------------- compétences
 
+  /** Une compétence est lançable si elle est rechargée et payable : un bot ne tente jamais un ordre qu'il sait refusé. */
+  private ready(hero: Hero, ability: AbilityDef): boolean {
+    return hero.cooldowns[ability.slot] <= 0 && hero.mana >= ability.manaCost;
+  }
+
   private castSkills(bot: BotState, hero: Hero, enemy: Hero): void {
+    const def = CHAMPIONS[hero.championId];
+    if (!def) return;
+    const dist = this.distance(hero, enemy);
+    for (const slot of ABILITY_SLOTS) {
+      const ability = def.abilities[slot];
+      if (!ability || !this.ready(hero, ability)) continue;
+
+      switch (ability.kind) {
+        case 'skillshot': {
+          // On tire un peu en deçà de la portée maximale : à la limite, la cible sort du trait avant qu'il n'arrive.
+          if (dist > ability.range * 0.92) break;
+          const aim = this.leadAim(hero, enemy, dist / ability.speed);
+          if (aim === null) break;
+          this.cast(bot, hero, slot, aim);
+          break;
+        }
+        case 'zone': {
+          // Zone : posée là où la cible sera à l'éclatement, et seulement si elle peut l'atteindre.
+          if (dist > ability.range + ability.radius * 0.5 || this.rng() > bot.skill.kitUse) break;
+          const aim = this.leadAim(hero, enemy, ability.delay);
+          if (aim === null) break;
+          // Hors de portée de pose, la simulation raccourcit : on vise alors au plus loin.
+          this.cast(bot, hero, slot, aim);
+          break;
+        }
+        case 'targeted': {
+          // Ultime ciblé : gardé pour achever (ou, à défaut, pour un ennemi déjà bien entamé).
+          if (!inRange(hero, enemy, ability.range)) break;
+          const missing = enemy.maxHp - enemy.hp;
+          const burst = mitigate(ability.damage + ability.missingHpRatio * missing, ability.damageType, enemy.armor, enemy.magicResist);
+          const finishing = burst >= enemy.hp || enemy.hp / enemy.maxHp <= 0.45;
+          if (!finishing || this.rng() > bot.skill.kitUse) break;
+          this.sim.apply({ type: 'cast', heroId: hero.id, slot, aim: { x: enemy.pos.x, y: enemy.pos.y }, targetId: enemy.id });
+          break;
+        }
+        case 'dash':
+          // Le bond sert à fuir (voir escapeDash), pas à engager.
+          break;
+      }
+    }
+  }
+
+  /** Point à viser pour toucher une cible qui continue sa course pendant `flight` secondes ; null si un mur coupe le tir. */
+  private leadAim(hero: Hero, enemy: Hero, flight: number): Vec2 | null {
+    const vx = (enemy.pos.x - enemy.prevPos.x) / TICK_DT;
+    const vy = (enemy.pos.y - enemy.prevPos.y) / TICK_DT;
+    let aim: Vec2 = { x: enemy.pos.x + vx * flight, y: enemy.pos.y + vy * flight };
+    if (!clearShot(this.sim.map, hero.pos, aim)) aim = { x: enemy.pos.x, y: enemy.pos.y };
+    return clearShot(this.sim.map, hero.pos, aim) ? aim : null;
+  }
+
+  /** Lance une compétence dirigée vers `aim`, avec l'erreur de visée propre à la difficulté du bot. */
+  private cast(bot: BotState, hero: Hero, slot: (typeof ABILITY_SLOTS)[number], aim: Vec2): void {
+    const angle = (this.rng() * 2 - 1) * bot.skill.aimError;
+    const ax = aim.x - hero.pos.x;
+    const ay = aim.y - hero.pos.y;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const noisy: Vec2 = { x: hero.pos.x + ax * cos - ay * sin, y: hero.pos.y + ax * sin + ay * cos };
+    this.sim.apply({ type: 'cast', heroId: hero.id, slot, aim: noisy });
+  }
+
+  /** En repli, un bond vers sa base creuse l'écart avec l'ennemi qui le poursuit. */
+  private escapeDash(bot: BotState, hero: Hero, enemy: Hero): void {
+    if (hero.dash !== null || this.distance(hero, enemy) > DASH_DANGER_RANGE || this.rng() > bot.skill.kitUse) return;
     const def = CHAMPIONS[hero.championId];
     if (!def) return;
     for (const slot of ABILITY_SLOTS) {
       const ability = def.abilities[slot];
-      if (!ability || ability.kind !== 'skillshot') continue;
-      if (hero.cooldowns[slot] > 0 || hero.mana < ability.manaCost) continue;
-
-      const dist = this.distance(hero, enemy);
-      // On tire un peu en deçà de la portée maximale : à la limite, la cible sort du trait avant qu'il n'arrive.
-      if (dist > ability.range * 0.92) continue;
-
-      // Visée devant la cible : on suppose qu'elle poursuit sa course pendant le trajet du projectile.
-      const flight = dist / ability.speed;
-      const vx = (enemy.pos.x - enemy.prevPos.x) / TICK_DT;
-      const vy = (enemy.pos.y - enemy.prevPos.y) / TICK_DT;
-      let aim: Vec2 = { x: enemy.pos.x + vx * flight, y: enemy.pos.y + vy * flight };
-      if (!clearShot(this.sim.map, hero.pos, aim)) aim = { x: enemy.pos.x, y: enemy.pos.y };
-      if (!clearShot(this.sim.map, hero.pos, aim)) continue;
-
-      // Erreur de visée : on tourne la direction d'un petit angle tiré au hasard.
-      const angle = (this.rng() * 2 - 1) * bot.skill.aimError;
-      const ax = aim.x - hero.pos.x;
-      const ay = aim.y - hero.pos.y;
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
-      const noisy: Vec2 = { x: hero.pos.x + ax * cos - ay * sin, y: hero.pos.y + ax * sin + ay * cos };
-
-      this.sim.apply({ type: 'cast', heroId: hero.id, slot, aim: noisy });
+      if (!ability || ability.kind !== 'dash' || !this.ready(hero, ability)) continue;
+      // Le chemin déjà calculé contourne les obstacles : on bondit vers son prochain point, sinon droit vers la base.
+      const aim = hero.path[0] ?? hero.spawn;
+      this.sim.apply({ type: 'cast', heroId: hero.id, slot, aim: { x: aim.x, y: aim.y } });
+      return;
     }
   }
 
