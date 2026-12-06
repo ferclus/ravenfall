@@ -67,10 +67,16 @@ function specs(): SpriteSpec[] {
   list.push({ name: 'shadow', w: art.SHADOW_W, h: art.SHADOW_H, ox: art.SHADOW_W / 2, oy: art.SHADOW_H / 2, paint: (c) => art.paintShadow(c) });
   list.push({ name: 'ring_blue', w: art.RING_W, h: art.RING_H, ox: art.RING_W / 2, oy: art.RING_H / 2, paint: (c) => art.paintRing(c, '#5aa9ff', 3, 8) });
   list.push({ name: 'ring_red', w: art.RING_W, h: art.RING_H, ox: art.RING_W / 2, oy: art.RING_H / 2, paint: (c) => art.paintRing(c, '#ff5a6e', 3, 8) });
+  list.push({ name: 'ring_ash', w: art.RING_W, h: art.RING_H, ox: art.RING_W / 2, oy: art.RING_H / 2, paint: (c) => art.paintRing(c, '#b9a4d8', 3, 8) });
   list.push({ name: 'ring_fx', w: art.RING_W, h: art.RING_H, ox: art.RING_W / 2, oy: art.RING_H / 2, paint: (c) => art.paintRing(c, '#d6a8ff', 4, 12) });
   list.push({ name: 'hero_corvane', w: art.HERO_W, h: art.HERO_H, ox: art.HERO_ORIGIN.x, oy: art.HERO_ORIGIN.y, paint: (c) => art.paintHero(c) });
   list.push({ name: 'dummy', w: art.DUMMY_W, h: art.DUMMY_H, ox: art.DUMMY_ORIGIN.x, oy: art.DUMMY_ORIGIN.y, paint: (c) => art.paintDummy(c) });
   list.push({ name: 'bolt', w: art.BOLT_W, h: art.BOLT_H, ox: art.BOLT_ORIGIN.x, oy: art.BOLT_ORIGIN.y, paint: (c) => art.paintBolt(c) });
+  for (const flap of [0, 1] as const) {
+    list.push({ name: `crow_${flap}`, w: art.CROW_W, h: art.CROW_H, ox: art.CROW_ORIGIN.x, oy: art.CROW_ORIGIN.y, paint: (c) => art.paintCrow(c, flap) });
+  }
+  list.push({ name: 'glow', w: art.GLOW_SIZE, h: art.GLOW_SIZE, ox: art.GLOW_SIZE / 2, oy: art.GLOW_SIZE / 2, paint: (c) => art.paintGlow(c) });
+  list.push({ name: 'feather', w: art.FEATHER_W, h: art.FEATHER_H, ox: art.FEATHER_W / 2, oy: art.FEATHER_H / 2, paint: (c) => art.paintFeather(c) });
   list.push({ name: 'spark', w: art.SPARK_SIZE, h: art.SPARK_SIZE, ox: art.SPARK_SIZE / 2, oy: art.SPARK_SIZE / 2, paint: (c) => art.paintSpark(c) });
   return list;
 }

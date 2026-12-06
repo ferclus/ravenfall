@@ -1,10 +1,13 @@
 import { screenAngleOfWorldDir, worldToScreen } from '../../core/iso';
 import { lerp } from '../../core/math';
-import type { Dummy, Hero, Missile, Projectile } from '../../core/entities';
+import type { Dummy, Hero, Missile, Projectile, Zone } from '../../core/entities';
+import type { Team } from '../../core/map';
 import type { Simulation } from '../../core/sim';
 import type { Atlas, AtlasFrame } from '../art/atlas';
 import type { ArenaLayout, DrawItem } from '../art/layout';
 import type { CameraController, Viewport, ViewRect } from '../input/CameraController';
+import { facesLeft } from './Animator';
+import type { Animator, Pose } from './Animator';
 import type { Effects } from './Effects';
 
 /**
@@ -29,6 +32,15 @@ const MISSILE_LIFT = 66;
 const MISSILE_SCALE = 0.55;
 /** Nombre de segments du cercle de portée (assez pour paraître rond une fois aplati par la perspective). */
 const RANGE_SEGMENTS = 72;
+/** Missiles de compétence dessinés comme un vol de corbeaux plutôt que comme un éclat de lumière. */
+const FLOCK_MISSILES: ReadonlySet<string> = new Set(['corvane-r']);
+const FLOCK_SIZE = 5;
+/** Corbeaux qui tournent au-dessus d'une zone en préparation. */
+const ZONE_CROWS = 7;
+const ZONE_SEGMENTS = 48;
+const ZONE_RUNES = 12;
+const OWN_ZONE = '190, 140, 255';
+const ENEMY_ZONE = '255, 100, 120';
 
 /** Sprite statique avec sa boîte englobante (espace écran-iso), prêt à être testé contre l'écran. */
 interface StaticSprite {
@@ -68,6 +80,9 @@ export interface FrameInput {
   effects: Effects;
   /** Horloge d'animation, en secondes. */
   time: number;
+  /** Équipe du joueur : colore les zones alliées et ennemies différemment. */
+  viewerTeam: Team;
+  animator: Animator;
 }
 
 export class Renderer {
@@ -122,12 +137,17 @@ export class Renderer {
     ctx.globalCompositeOperation = 'source-over';
     ctx.fillStyle = BACKGROUND;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.setTransform(s, 0, 0, s, canvas.width / 2 - camera.center.x * s, canvas.height / 2 - camera.center.y * s);
+    // Le tremblement d'écran déplace la vue seulement pour le dessin : la caméra elle-même ne bouge pas.
+    const shake = f.effects.shakeOffset(f.time);
+    ctx.setTransform(s, 0, 0, s, canvas.width / 2 - (camera.center.x + shake.x) * s, canvas.height / 2 - (camera.center.y + shake.y) * s);
 
-    const view = camera.getView(this.viewport, CULL_MARGIN);
+    const view = camera.getView(this.viewport, CULL_MARGIN + Math.abs(shake.x) + Math.abs(shake.y));
     this.drawGround(view);
     if (f.rangeHero) this.drawRange(f.rangeHero, f.alpha);
+    this.drawZones(f);
+    f.effects.drawGhosts(ctx);
     this.drawWorld(f, view);
+    this.drawZoneFlocks(f);
     this.drawBars(f);
     f.effects.draw(ctx);
   }
@@ -212,22 +232,33 @@ export class Renderer {
         this.drawProjectile(e.projectile, f.alpha);
         break;
       case 'missile':
-        this.drawMissile(e.missile, f.alpha);
+        this.drawMissile(e.missile, f);
         break;
     }
   }
 
   private drawHero(h: Hero, f: FrameInput): void {
     const p = this.interp(h.prevPos.x, h.prevPos.y, h.pos.x, h.pos.y, f.alpha);
+    const pose = f.animator.pose(h, f.time);
     const footprint = h.radius * Math.SQRT2;
-    this.sprite('shadow', p.x, p.y, (footprint * 1.15) / 36);
+    // Pendant un bond le héros s'élève : son ombre reste au sol, plus petite et plus pâle.
+    const height = Math.max(0, -pose.offsetY);
+    const shadowShrink = 1 - Math.min(0.4, height / 120);
+    this.ctx.globalAlpha = shadowShrink;
+    this.sprite('shadow', p.x, p.y, ((footprint * 1.15) / 36) * shadowShrink);
+    this.ctx.globalAlpha = 1;
     this.sprite(h.team === 'blue' ? 'ring_blue' : 'ring_red', p.x, p.y, (footprint * 1.2) / 60);
+    if (h.slows.length > 0) {
+      // Ralenti : un anneau de cendre qui respire sous les pieds.
+      const pulse = Math.sin(f.time * 5);
+      this.ctx.globalAlpha = 0.75 + 0.25 * pulse;
+      this.sprite('ring_ash', p.x, p.y, ((footprint * 1.6) / 60) * (1 + 0.05 * pulse));
+      this.ctx.globalAlpha = 1;
+    }
     this.drawTargetRing(p.x, p.y, h.radius, h.id, f);
 
-    const bob = h.moving ? -Math.abs(Math.sin(f.time * 11)) * 3 : 0;
     // Le sprite tient son bâton à droite : on le retourne quand le héros regarde vers la gauche de l'écran.
-    const screenAngle = screenAngleOfWorldDir(Math.cos(h.facing), Math.sin(h.facing));
-    this.sprite(`hero_${h.championId}`, p.x, p.y + bob, 1, Math.cos(screenAngle) < -0.15);
+    this.posedSprite(`hero_${h.championId}`, p.x, p.y, facesLeft(h.facing), pose);
   }
 
   private drawDummy(d: Dummy, f: FrameInput): void {
@@ -252,11 +283,15 @@ export class Renderer {
   }
 
   /** Missile d'attaque de base : le même éclat violet que le trait de corbeau, en plus petit. */
-  private drawMissile(m: Missile, alpha: number): void {
+  private drawMissile(m: Missile, f: FrameInput): void {
     const { ctx } = this;
     const fr = this.atlas.frames.bolt;
     if (!fr) return;
-    const p = this.interp(m.prevPos.x, m.prevPos.y, m.pos.x, m.pos.y, alpha);
+    const p = this.interp(m.prevPos.x, m.prevPos.y, m.pos.x, m.pos.y, f.alpha);
+    if (m.abilityId !== null && FLOCK_MISSILES.has(m.abilityId)) {
+      this.drawFlock(m, p, f.time);
+      return;
+    }
     ctx.save();
     ctx.translate(p.x, p.y - MISSILE_LIFT);
     ctx.rotate(screenAngleOfWorldDir(m.dir.x, m.dir.y));
@@ -264,6 +299,129 @@ export class Renderer {
     ctx.globalCompositeOperation = 'lighter';
     ctx.drawImage(this.atlas.canvas, fr.x, fr.y, fr.w, fr.h, -fr.ox, -fr.oy, fr.w, fr.h);
     ctx.restore();
+  }
+
+  /** Vol de corbeaux lancé par l'ultime : un chef de file et quatre suiveurs qui ondulent derrière lui. */
+  private drawFlock(m: Missile, p: { x: number; y: number }, time: number): void {
+    const { ctx } = this;
+    const fr = this.atlas.frames.bolt;
+    const angle = screenAngleOfWorldDir(m.dir.x, m.dir.y);
+    const ax = Math.cos(angle);
+    const ay = Math.sin(angle);
+    // Une lueur violette sous la nuée, pour qu'on la repère de loin.
+    if (fr) {
+      ctx.save();
+      ctx.translate(p.x, p.y - MISSILE_LIFT);
+      ctx.rotate(angle);
+      ctx.scale(0.8, 0.8);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.7;
+      ctx.drawImage(this.atlas.canvas, fr.x, fr.y, fr.w, fr.h, -fr.ox, -fr.oy, fr.w, fr.h);
+      ctx.restore();
+    }
+    for (let i = 0; i < FLOCK_SIZE; i++) {
+      const along = -i * 17;
+      const side = i === 0 ? 0 : Math.sin(time * 7 + i * 1.9) * (6 + i * 3);
+      const lift = MISSILE_LIFT + Math.sin(time * 9 + i * 1.3) * 5 + (i === 0 ? 0 : (i % 2 === 0 ? 8 : -8));
+      const x = p.x + ax * along - ay * side;
+      const y = p.y + ay * along + ax * side - lift;
+      this.drawCrow(x, y, angle, i === 0 ? 1.15 : 0.95 - i * 0.04, Math.floor(time * 10 + i) & 1);
+    }
+  }
+
+  /** Un corbeau en vol dont le bec suit `angle` (écran) ; l'image est retournée quand il va vers la gauche. */
+  private drawCrow(x: number, y: number, angle: number, scale: number, flap: number): void {
+    const fr = this.atlas.frames[flap === 0 ? 'crow_0' : 'crow_1'];
+    if (!fr) return;
+    const { ctx } = this;
+    const left = Math.cos(angle) < 0;
+    ctx.save();
+    ctx.translate(x, y);
+    // Halo violet : un corbeau noir se perdrait dans le feuillage sombre.
+    const glow = this.atlas.frames.glow;
+    if (glow) {
+      const g = scale * 1.5;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(this.atlas.canvas, glow.x, glow.y, glow.w, glow.h, -glow.ox * g, -glow.oy * g, glow.w * g, glow.h * g);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.rotate(left ? angle - Math.PI : angle);
+    if (left) ctx.scale(-1, 1);
+    ctx.scale(scale, scale);
+    ctx.drawImage(this.atlas.canvas, fr.x, fr.y, fr.w, fr.h, -fr.ox, -fr.oy, fr.w, fr.h);
+    ctx.restore();
+  }
+
+  /** Dessine le cercle d'un disque du monde (aplati par la projection isométrique) comme tracé courant. */
+  private traceWorldCircle(cx: number, cy: number, radius: number, segments: number): void {
+    const { ctx } = this;
+    ctx.beginPath();
+    for (let i = 0; i <= segments; i++) {
+      const a = (i / segments) * Math.PI * 2;
+      const s = worldToScreen(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
+      if (i === 0) ctx.moveTo(s.x, s.y);
+      else ctx.lineTo(s.x, s.y);
+    }
+    ctx.closePath();
+  }
+
+  /**
+   * Zones au sol en préparation : le contour annonce où ça va tomber, le disque intérieur grandit
+   * jusqu'à l'impact, et des runes tournent. Rouge pour l'ennemi, violet pour les siennes.
+   */
+  private drawZones(f: FrameInput): void {
+    const { ctx } = this;
+    for (const z of f.sim.zones) {
+      const rgb = z.team === f.viewerTeam ? OWN_ZONE : ENEMY_ZONE;
+      const k = Math.max(0, Math.min(1, 1 - z.remaining / z.delay));
+      const flicker = 0.5 + 0.5 * Math.sin(f.time * (8 + 18 * k));
+
+      this.traceWorldCircle(z.pos.x, z.pos.y, z.radius, ZONE_SEGMENTS);
+      ctx.fillStyle = `rgba(${rgb}, ${0.06 + 0.07 * k})`;
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = `rgba(${rgb}, ${0.5 + 0.35 * flicker})`;
+      ctx.stroke();
+
+      if (k > 0.01) {
+        this.traceWorldCircle(z.pos.x, z.pos.y, z.radius * k, ZONE_SEGMENTS);
+        ctx.fillStyle = `rgba(${rgb}, ${0.14 + 0.18 * k})`;
+        ctx.fill();
+      }
+
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = `rgba(${rgb}, 0.55)`;
+      ctx.beginPath();
+      for (let i = 0; i < ZONE_RUNES; i++) {
+        const a = f.time * 0.7 + (i / ZONE_RUNES) * Math.PI * 2;
+        const c = Math.cos(a);
+        const sn = Math.sin(a);
+        const inner = worldToScreen(z.pos.x + c * z.radius * 0.84, z.pos.y + sn * z.radius * 0.84);
+        const outer = worldToScreen(z.pos.x + c * z.radius * 0.97, z.pos.y + sn * z.radius * 0.97);
+        ctx.moveTo(inner.x, inner.y);
+        ctx.lineTo(outer.x, outer.y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  /** Les corbeaux de la nuée tournent haut au-dessus de la zone et descendent à mesure que l'impact approche. */
+  private drawZoneFlocks(f: FrameInput): void {
+    for (const z of f.sim.zones) this.drawZoneFlock(z, f.time);
+  }
+
+  private drawZoneFlock(z: Zone, time: number): void {
+    const k = Math.max(0, Math.min(1, 1 - z.remaining / z.delay));
+    for (let i = 0; i < ZONE_CROWS; i++) {
+      const a = time * 2.2 + (i / ZONE_CROWS) * Math.PI * 2;
+      const orbit = z.radius * (0.75 - 0.35 * k);
+      const world = { x: z.pos.x + Math.cos(a) * orbit, y: z.pos.y + Math.sin(a) * orbit };
+      const s = worldToScreen(world.x, world.y);
+      const lift = 190 * (1 - k) * (1 - k) + 24 + Math.sin(time * 6 + i) * 5;
+      // Tangente du cercle : le corbeau regarde dans le sens de son vol.
+      const angle = screenAngleOfWorldDir(-Math.sin(a), Math.cos(a));
+      this.drawCrow(s.x, s.y - lift, angle, 1.05 + 0.3 * k, Math.floor(time * 9 + i) & 1);
+    }
   }
 
   /** Anneau rouge sous la cible attaquée (qui pulse) ou sous la cible survolée (plus discret). */
@@ -311,6 +469,20 @@ export class Renderer {
     if (rotation !== 0) ctx.rotate(rotation);
     if (flip) ctx.scale(-1, 1);
     ctx.drawImage(this.atlas.canvas, fr.x, fr.y, fr.w, fr.h, -fr.ox * scale, -fr.oy * scale, w, h);
+    ctx.restore();
+  }
+
+  /** Comme `sprite`, avec la pose d'un héros : décalage, étirement, inclinaison autour des pieds et opacité. */
+  private posedSprite(name: string, x: number, y: number, flip: boolean, pose: Pose): void {
+    const fr = this.atlas.frames[name];
+    if (!fr) return;
+    const { ctx } = this;
+    ctx.save();
+    ctx.translate(x + pose.offsetX, y + pose.offsetY);
+    if (pose.rotation !== 0) ctx.rotate(pose.rotation);
+    ctx.scale(flip ? -pose.scaleX : pose.scaleX, pose.scaleY);
+    ctx.globalAlpha = pose.alpha;
+    ctx.drawImage(this.atlas.canvas, fr.x, fr.y, fr.w, fr.h, -fr.ox, -fr.oy, fr.w, fr.h);
     ctx.restore();
   }
 

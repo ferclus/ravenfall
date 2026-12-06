@@ -13,6 +13,7 @@ import { applyRenderedSprites } from './art/rendered';
 import { layoutArena } from './art/layout';
 import { CameraController } from './input/CameraController';
 import { Input } from './input/Input';
+import { Animator, facesLeft } from './render/Animator';
 import { Effects } from './render/Effects';
 import { Renderer } from './render/Renderer';
 
@@ -44,7 +45,14 @@ const COLORS = {
   notice: '#d9d4e6',
   spell: '#d6a8ff',
   dummyDown: '#ffffff',
+  ash: '#b9a4d8',
+  slow: '#9ec9ff',
 };
+
+/** Délai entre deux images rémanentes pendant un bond, et entre deux braises d'une traînée. */
+const AFTERIMAGE_EVERY = 0.03;
+const TRAIL_EVERY = 0.02;
+const WISP_EVERY = 0.14;
 
 /** Message affiché au joueur quand une commande est refusée ; null = refus silencieux. */
 function explainFailure(reason: CommandFailure): string | null {
@@ -61,9 +69,16 @@ function explainFailure(reason: CommandFailure): string | null {
       return 'En recharge';
     case 'no_mana':
       return 'Mana insuffisant';
+    case 'out_of_range':
+      return 'Trop loin';
     default:
       return null;
   }
+}
+
+/** Échelle de l'image d'anneau (demi-axes 60 × 30) pour couvrir un disque du monde de rayon `radius` une fois projeté. */
+function zoneScale(radius: number): number {
+  return (radius * Math.SQRT2) / 60;
 }
 
 export interface GameClientOptions {
@@ -81,6 +96,7 @@ export class GameClient {
   private readonly spritesLoaded: Promise<void>;
   private readonly renderer: Renderer;
   private readonly effects: Effects;
+  private readonly animator = new Animator();
   private readonly input: Input;
   private readonly resizeObserver: ResizeObserver;
 
@@ -94,6 +110,10 @@ export class GameClient {
   private fpsElapsed = 0;
   private fps = 0;
   private readonly noticeAt = new Map<string, number>();
+  /** Compétence à l'origine de chaque missile en vol, pour réagir à son impact (l'événement de fin ne la porte pas). */
+  private readonly missileAbilities = new Map<string, string | null>();
+  /** Temps écoulé depuis la dernière image rémanente / braise émise, par entité. */
+  private readonly emitTimers = new Map<string, number>();
   /** Ennemi sous le curseur, mis à jour à chaque image. */
   private hoverId: string | null = null;
 
@@ -113,6 +133,8 @@ export class GameClient {
     const layout = layoutArena(sim.map);
     this.renderer = new Renderer(canvas, atlas, layout);
     this.effects = new Effects(atlas);
+    // Réglage système « réduire les animations » : pas de tremblement d'écran.
+    this.effects.reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.input = new Input(canvas);
 
     const start = worldToScreen(hero.pos.x, hero.pos.y);
@@ -230,6 +252,8 @@ export class GameClient {
         this.accumulator -= TICK_DT;
       }
       this.effects.update(dt);
+      this.animator.update(dt);
+      this.emitTrails(dt);
       this.camera.update(dt, this.input, this.followPoint(), this.renderer.viewport);
     }
 
@@ -242,6 +266,8 @@ export class GameClient {
       camera: this.camera,
       effects: this.effects,
       time: this.clock,
+      viewerTeam: this.hero.team,
+      animator: this.animator,
     });
 
     this.measureFps(dt);
@@ -303,7 +329,18 @@ export class GameClient {
     const aim = input.pointer.inside
       ? this.canvasToWorld(input.pointer.x, input.pointer.y)
       : { x: hero.pos.x + Math.cos(hero.facing) * 100, y: hero.pos.y + Math.sin(hero.facing) * 100 };
-    const result = this.sim.apply({ type: 'cast', heroId: hero.id, slot, aim });
+
+    // Une compétence ciblée vise l'ennemi sous le curseur, à défaut celui qu'on est en train d'attaquer.
+    let targetId: string | undefined;
+    if (CHAMPIONS[hero.championId]?.abilities[slot]?.kind === 'targeted') {
+      const chosen = this.hoverId ?? hero.attackTarget;
+      if (chosen === null) {
+        if (hero.alive) this.notice('Visez un ennemi');
+        return;
+      }
+      targetId = chosen;
+    }
+    const result = this.sim.apply({ type: 'cast', heroId: hero.id, slot, aim, targetId });
     if (!result.ok) this.warn(result.reason);
   }
 
@@ -331,7 +368,17 @@ export class GameClient {
           const hero = this.sim.getHero(e.heroId);
           if (!hero) break;
           const p = worldToScreen(hero.pos.x, hero.pos.y);
+          this.animator.cast(hero.id, e.dir);
           this.effects.pulse(p.x, p.y, 'ring_fx', 0.5, 1.1, 0.35);
+          // L'ultime et la zone font surgir des plumes autour de la lanceuse ; le trait jaillit de sa main.
+          if (e.slot === 'R') {
+            this.effects.feathers(p.x, p.y - 70, 10);
+            this.effects.shake(0.1);
+          } else if (e.slot === 'E') {
+            this.effects.feathers(p.x, p.y - 70, 5);
+          } else if (e.slot === 'Q') {
+            this.effects.burst(p.x, p.y - 74, COLORS.spell, 6);
+          }
           break;
         }
         case 'attack': {
@@ -342,6 +389,67 @@ export class GameClient {
           this.effects.burst(p.x, p.y - 74, COLORS.spell, 3);
           break;
         }
+        case 'dash': {
+          const hero = this.sim.getHero(e.heroId);
+          if (hero) this.animator.dash(hero.id, Math.hypot(e.to.x - e.from.x, e.to.y - e.from.y));
+          // Départ : la nuée de plumes se dissipe là où Corvane se tenait.
+          const p = worldToScreen(e.from.x, e.from.y);
+          this.effects.pulse(p.x, p.y, 'ring_ash', 0.4, 1.2, 0.4);
+          this.effects.burst(p.x, p.y - 24, COLORS.ash, 10);
+          this.effects.feathers(p.x, p.y - 44, 12);
+          break;
+        }
+        case 'dash_end': {
+          this.animator.dashEnd(e.heroId);
+          const p = worldToScreen(e.pos.x, e.pos.y);
+          this.effects.pulse(p.x, p.y, 'ring_ash', 0.3, 1, 0.35);
+          this.effects.burst(p.x, p.y - 20, COLORS.ash, 8);
+          this.effects.feathers(p.x, p.y - 30, 8);
+          break;
+        }
+        case 'zone_spawn': {
+          // Le contour de la zone est dessiné par le rendu tant qu'elle existe ; ici, juste le coup d'envoi.
+          const p = worldToScreen(e.pos.x, e.pos.y);
+          const full = zoneScale(e.radius);
+          this.effects.pulse(p.x, p.y, 'ring_fx', full * 0.2, full * 0.9, 0.3);
+          break;
+        }
+        case 'zone_end': {
+          const p = worldToScreen(e.pos.x, e.pos.y);
+          const full = zoneScale(e.radius);
+          this.effects.pulse(p.x, p.y, 'ring_fx', full * 0.7, full * 1.2, 0.5);
+          this.effects.pulse(p.x, p.y, 'ring_ash', full * 0.3, full * 1.05, 0.4);
+          // Gerbes de cendre répandues sur toute la surface frappée.
+          for (let i = 0; i < 12; i++) {
+            const a = Math.random() * Math.PI * 2;
+            const d = Math.sqrt(Math.random()) * e.radius;
+            const at = worldToScreen(e.pos.x + Math.cos(a) * d, e.pos.y + Math.sin(a) * d);
+            this.effects.burst(at.x, at.y - 10, COLORS.ash, 2);
+          }
+          this.effects.feathers(p.x, p.y - 20, 16, 1.6);
+          this.effects.shake(e.hits > 0 ? 0.3 : 0.1);
+          break;
+        }
+        case 'slow': {
+          const target = this.sim.getCombatant(e.targetId);
+          if (!target) break;
+          const p = worldToScreen(target.pos.x, target.pos.y);
+          this.effects.burst(p.x, p.y - 20, COLORS.ash, 6);
+          if (e.targetId === this.hero.id) this.effects.floatingText(p.x, p.y - 150, 'Ralenti', COLORS.slow);
+          break;
+        }
+        case 'passive': {
+          const target = this.sim.getCombatant(e.targetId);
+          const hero = this.sim.getHero(e.heroId);
+          if (!target) break;
+          const p = worldToScreen(target.pos.x, target.pos.y);
+          this.effects.feathers(p.x, p.y - 70, 9, 0.8);
+          this.effects.burst(p.x, p.y - 60, COLORS.dummyDown, 8);
+          this.effects.pulse(p.x, p.y, 'ring_fx', 0.25, 0.8, 0.3);
+          const name = hero ? CHAMPIONS[hero.championId]?.passive?.name : undefined;
+          if (hero?.id === this.hero.id && name) this.effects.floatingText(p.x, p.y - 175, name, COLORS.spell);
+          break;
+        }
         case 'damage': {
           const p = worldToScreen(e.pos.x, e.pos.y);
           // Les coups reçus par le joueur sont rouges ; ceux qu'il inflige prennent la couleur de leur type.
@@ -349,22 +457,48 @@ export class GameClient {
           const color = onPlayer ? COLORS.heroDamage : e.damageType === 'magic' ? COLORS.magic : e.damageType === 'true' ? COLORS.trueDamage : COLORS.physical;
           this.effects.floatingText(p.x, p.y - 120, String(Math.round(e.amount)), color);
           this.effects.hit(e.targetId);
+          this.animator.hit(e.targetId);
           this.effects.burst(p.x, p.y - 60, onPlayer ? COLORS.heroDamage : e.damageType === 'physical' ? COLORS.physical : COLORS.spell, 10);
+          if (onPlayer) this.effects.shake(0.08);
           break;
         }
         case 'projectile_end': {
+          this.emitTimers.delete(`p:${e.id}`);
           if (e.reason === 'range') break;
           const p = worldToScreen(e.pos.x, e.pos.y);
           this.effects.burst(p.x, p.y - 36, COLORS.spell, e.reason === 'wall' ? 8 : 4);
           this.effects.pulse(p.x, p.y, 'ring_fx', 0.2, 0.55, 0.28);
           break;
         }
+        case 'missile_spawn':
+          this.missileAbilities.set(e.id, e.abilityId);
+          break;
+        case 'missile_end': {
+          const abilityId = this.missileAbilities.get(e.id) ?? null;
+          this.missileAbilities.delete(e.id);
+          this.emitTimers.delete(`m:${e.id}`);
+          // Seul le missile d'une compétence (l'ultime) fait un grand effet ; l'attaque de base a déjà son éclat de dégâts.
+          if (abilityId === null || e.reason !== 'hit') break;
+          const p = worldToScreen(e.pos.x, e.pos.y);
+          this.effects.feathers(p.x, p.y - 60, 14, 1.2);
+          this.effects.burst(p.x, p.y - 60, COLORS.spell, 14);
+          this.effects.pulse(p.x, p.y, 'ring_fx', 0.3, 1.3, 0.45);
+          this.effects.shake(0.3);
+          break;
+        }
         case 'death': {
           const dead = this.sim.getCombatant(e.id);
           if (!dead) break;
           const p = worldToScreen(dead.pos.x, dead.pos.y);
+          if (dead.kind === 'hero') {
+            this.effects.fall(`hero_${dead.championId}`, p.x, p.y, facesLeft(dead.facing));
+            this.effects.feathers(p.x, p.y - 60, 16, 1.4);
+          } else {
+            this.effects.fall('dummy', p.x, p.y, false);
+          }
           this.effects.burst(p.x, p.y - 50, COLORS.dummyDown, 22);
           this.effects.pulse(p.x, p.y, 'ring_fx', 0.4, 1.6, 0.5);
+          if (e.id === this.hero.id) this.effects.shake(0.35);
           if (e.killerId === this.hero.id) this.effects.floatingText(p.x, p.y - 170, 'Éliminé', COLORS.kill);
           break;
         }
@@ -373,15 +507,53 @@ export class GameClient {
           if (!back) break;
           const p = worldToScreen(back.pos.x, back.pos.y);
           this.effects.pulse(p.x, p.y, 'ring_blue', 1.2, 0.4, 0.4);
+          if (back.kind === 'hero') {
+            this.animator.spawned(back.id);
+            this.effects.feathers(p.x, p.y - 50, 10);
+          }
           // Le joueur réapparaît à la base : la caméra l'y suit aussitôt, même si elle était restée sur le lieu de sa mort.
           if (e.id === this.hero.id) this.camera.snapTo(p);
           break;
         }
         case 'projectile_spawn':
-        case 'missile_spawn':
-        case 'missile_end':
           break;
       }
+    }
+  }
+
+  /** Effets continus : images rémanentes d'un bond, braises derrière les projectiles, volutes autour d'un héros ralenti. */
+  private emitTrails(dt: number): void {
+    const alpha = this.accumulator / TICK_DT;
+    const due = (key: string, every: number): boolean => {
+      const t = (this.emitTimers.get(key) ?? every) + dt;
+      if (t >= every) {
+        this.emitTimers.set(key, 0);
+        return true;
+      }
+      this.emitTimers.set(key, t);
+      return false;
+    };
+    const at = (prev: Vec2, now: Vec2): Vec2 => worldToScreen(prev.x + (now.x - prev.x) * alpha, prev.y + (now.y - prev.y) * alpha);
+
+    for (const h of this.sim.heroes) {
+      if (!h.alive) continue;
+      const p = at(h.prevPos, h.pos);
+      if (h.dash && due(`dash:${h.id}`, AFTERIMAGE_EVERY)) {
+        const pose = this.animator.pose(h, this.clock);
+        this.effects.afterimage(`hero_${h.championId}`, p.x + pose.offsetX, p.y + pose.offsetY, facesLeft(h.facing));
+      }
+      if (h.slows.length > 0 && due(`slow:${h.id}`, WISP_EVERY)) this.effects.ember(p.x, p.y - 8, COLORS.ash, 14);
+    }
+    for (const pr of this.sim.projectiles) {
+      if (!due(`p:${pr.id}`, TRAIL_EVERY)) continue;
+      const p = at(pr.prevPos, pr.pos);
+      this.effects.ember(p.x, p.y - 38, COLORS.spell, 14);
+    }
+    for (const m of this.sim.missiles) {
+      if (!due(`m:${m.id}`, m.abilityId === null ? TRAIL_EVERY * 2 : TRAIL_EVERY * 3)) continue;
+      const p = at(m.prevPos, m.pos);
+      if (m.abilityId === null) this.effects.ember(p.x, p.y - 66, COLORS.spell, 8);
+      else this.effects.feathers(p.x, p.y - 66, 1, 0.3);
     }
   }
 
@@ -428,11 +600,15 @@ export class GameClient {
         return {
           slot,
           name: ability?.name ?? null,
+          description: ability?.description ?? null,
           cooldownRemaining: ability ? Math.ceil(hero.cooldowns[slot] * 10) / 10 : 0,
           cooldownTotal: ability?.cooldown ?? 0,
           manaCost: ability?.manaCost ?? 0,
         };
       }),
+      passive: def.passive
+        ? { name: def.passive.name, description: def.passive.description, stacks: hero.passiveStacks, hits: def.passive.hits }
+        : null,
       fps: this.fps,
       cameraLocked: this.camera.locked,
       kills: hero.kills,

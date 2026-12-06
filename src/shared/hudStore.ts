@@ -10,9 +10,18 @@ export interface AbilityHud {
   slot: AbilitySlot;
   /** null = emplacement pas encore implémenté pour ce champion. */
   name: string | null;
+  description: string | null;
   cooldownRemaining: number;
   cooldownTotal: number;
   manaCost: number;
+}
+
+/** Passive du champion : `stacks` coups déjà portés sur les `hits` d'un cycle. */
+export interface PassiveHud {
+  name: string;
+  description: string;
+  stacks: number;
+  hits: number;
 }
 
 /** Cible affichée sous forme de cadre : celle qu'on attaque, ou à défaut celle que le curseur survole. */
@@ -34,6 +43,7 @@ export interface HudState {
   mana: number;
   maxMana: number;
   abilities: AbilityHud[];
+  passive: PassiveHud | null;
   fps: number;
   cameraLocked: boolean;
   kills: number;
@@ -52,6 +62,7 @@ export const INITIAL_HUD: HudState = {
   mana: 0,
   maxMana: 1,
   abilities: [],
+  passive: null,
   fps: 0,
   cameraLocked: false,
   kills: 0,
@@ -69,11 +80,17 @@ function sameAbilities(a: AbilityHud[], b: AbilityHud[]): boolean {
     return (
       x.slot === y.slot &&
       x.name === y.name &&
+      x.description === y.description &&
       x.cooldownRemaining === y.cooldownRemaining &&
       x.cooldownTotal === y.cooldownTotal &&
       x.manaCost === y.manaCost
     );
   });
+}
+
+function samePassive(a: PassiveHud | null, b: PassiveHud | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.name === b.name && a.description === b.description && a.stacks === b.stacks && a.hits === b.hits;
 }
 
 function sameTarget(a: TargetHud | null, b: TargetHud | null): boolean {
@@ -98,6 +115,7 @@ function sameState(a: HudState, b: HudState): boolean {
     a.deaths === b.deaths &&
     a.respawnIn === b.respawnIn &&
     sameTarget(a.target, b.target) &&
+    samePassive(a.passive, b.passive) &&
     sameAbilities(a.abilities, b.abilities)
   );
 }
