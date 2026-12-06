@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { AbilityHud, MatchHud } from '../shared/hudStore';
+import type { AbilitySlot } from '../core/abilities';
+import type { AbilityHud, MatchHud, PassiveHud } from '../shared/hudStore';
 import { hudStore } from '../shared/hudStore';
 import { Scoreboard, formatClock } from './Scoreboard';
 
@@ -124,6 +125,7 @@ export function Hud() {
         </div>
 
         <ol className="slots" aria-label="Compétences">
+          {hud.passive && <PassiveSlot passive={hud.passive} />}
           {hud.abilities.map((ability) => (
             <Slot key={ability.slot} ability={ability} mana={hud.mana} />
           ))}
@@ -148,11 +150,15 @@ function MatchBar({ match }: { match: MatchHud }) {
   );
 }
 
+/** Durée de recharge en secondes, avec la virgule française : « 3,5 s ». */
+const seconds = (value: number): string => `${String(value).replace('.', ',')} s`;
+
 function Slot({ ability, mana }: { ability: AbilityHud; mana: number }) {
   const available = ability.name !== null;
   const cooling = ability.cooldownRemaining > 0;
   const starved = available && !cooling && mana < ability.manaCost;
   const ratio = ability.cooldownTotal > 0 ? ability.cooldownRemaining / ability.cooldownTotal : 0;
+  const tipId = `tip-${ability.slot}`;
 
   const className = ['slot', !available && 'is-locked', cooling && 'is-cooling', starved && 'is-starved']
     .filter(Boolean)
@@ -162,20 +168,71 @@ function Slot({ ability, mana }: { ability: AbilityHud; mana: number }) {
     : `${ability.slot} : pas encore disponible`;
 
   return (
-    <li className={className} aria-label={label} title={available ? `${ability.name} (${ability.manaCost} mana)` : 'Pas encore disponible'}>
-      <span className="slot-key">{ability.slot}</span>
-      {available ? <RavenBoltGlyph /> : <span className="slot-lock" aria-hidden="true" />}
-      {cooling && (
-        <>
-          <span className="slot-sweep" style={{ height: `${ratio * 100}%` }} aria-hidden="true" />
-          <span className="slot-timer" aria-hidden="true">
-            {ability.cooldownRemaining >= 10 ? Math.ceil(ability.cooldownRemaining) : ability.cooldownRemaining.toFixed(1)}
-          </span>
-        </>
-      )}
-      {available && <span className="slot-cost">{ability.manaCost}</span>}
+    <li className="slot-wrap" aria-describedby={available ? tipId : undefined}>
+      <div className={className} role="img" aria-label={label}>
+        <span className="slot-key">{ability.slot}</span>
+        {available ? <Glyph slot={ability.slot} /> : <span className="slot-lock" aria-hidden="true" />}
+        {cooling && (
+          <>
+            <span className="slot-sweep" style={{ height: `${ratio * 100}%` }} aria-hidden="true" />
+            <span className="slot-timer" aria-hidden="true">
+              {ability.cooldownRemaining >= 10 ? Math.ceil(ability.cooldownRemaining) : ability.cooldownRemaining.toFixed(1)}
+            </span>
+          </>
+        )}
+        {available && <span className="slot-cost">{ability.manaCost}</span>}
+      </div>
+      <div className="slot-tip" role="tooltip" id={tipId}>
+        {available ? (
+          <>
+            <strong className="slot-tip-name">{ability.name}</strong>
+            <span className="slot-tip-stats">
+              {ability.manaCost} mana · recharge {seconds(ability.cooldownTotal)}
+            </span>
+            <span className="slot-tip-text">{ability.description}</span>
+          </>
+        ) : (
+          <span className="slot-tip-text">Pas encore disponible.</span>
+        )}
+      </div>
     </li>
   );
+}
+
+/** Passive : pas de touche, mais une pastille par coup déjà porté dans le cycle. */
+function PassiveSlot({ passive }: { passive: PassiveHud }) {
+  const pips = Array.from({ length: passive.hits - 1 }, (_, i) => i < passive.stacks);
+  const label = `Passive : ${passive.name}, ${passive.stacks} coup${passive.stacks > 1 ? 's' : ''} sur ${passive.hits}`;
+  return (
+    <li className="slot-wrap slot-wrap--passive" aria-describedby="tip-passive">
+      <div className="slot slot--passive" role="img" aria-label={label}>
+        <PassiveGlyph />
+        <span className="slot-pips" aria-hidden="true">
+          {pips.map((on, i) => (
+            <span key={i} className={`slot-pip${on ? ' is-on' : ''}`} />
+          ))}
+        </span>
+      </div>
+      <div className="slot-tip" role="tooltip" id="tip-passive">
+        <strong className="slot-tip-name">{passive.name}</strong>
+        <span className="slot-tip-stats">Passive</span>
+        <span className="slot-tip-text">{passive.description}</span>
+      </div>
+    </li>
+  );
+}
+
+function Glyph({ slot }: { slot: AbilitySlot }) {
+  switch (slot) {
+    case 'Q':
+      return <RavenBoltGlyph />;
+    case 'W':
+      return <FlightGlyph />;
+    case 'E':
+      return <AshCloudGlyph />;
+    case 'R':
+      return <FuneralFlockGlyph />;
+  }
 }
 
 /** Pictogramme de « Trait de corbeau » : une plume lancée en biais. */
@@ -185,6 +242,52 @@ function RavenBoltGlyph() {
       <path d="M8 40 C14 24 26 12 42 8 C38 20 26 34 8 40 Z" fill="#b98cff" opacity="0.92" />
       <path d="M8 40 L36 14" stroke="#1b1230" strokeWidth="1.6" strokeLinecap="round" />
       <path d="M17 30 L11 27 M22 25 L16 21 M27 20 L22 15 M32 16 L28 11" stroke="#1b1230" strokeWidth="1.2" strokeLinecap="round" opacity="0.7" />
+    </svg>
+  );
+}
+
+/** « Envol » : une aile déployée et des traits de vitesse. */
+function FlightGlyph() {
+  return (
+    <svg className="slot-glyph" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+      <path d="M6 30 C14 15 28 10 43 12 C35 17 31 23 31 31 C25 25 15 25 6 30 Z" fill="#7fd0ff" opacity="0.92" />
+      <path d="M13 28 C20 21 28 17 37 15" stroke="#10243a" strokeWidth="1.3" strokeLinecap="round" fill="none" opacity="0.7" />
+      <path d="M5 37 L24 34 M10 42 L28 39 M17 46 L31 44" stroke="#7fd0ff" strokeWidth="2" strokeLinecap="round" opacity="0.55" />
+    </svg>
+  );
+}
+
+/** « Nuée de cendres » : une spirale de braises autour d'un point d'impact. */
+function AshCloudGlyph() {
+  return (
+    <svg className="slot-glyph" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+      <circle cx="24" cy="24" r="17" fill="none" stroke="#ffb067" strokeWidth="3" strokeDasharray="11 7" strokeLinecap="round" opacity="0.9" />
+      <circle cx="24" cy="24" r="10" fill="none" stroke="#ffb067" strokeWidth="2.5" strokeDasharray="7 6" strokeLinecap="round" opacity="0.75" />
+      <circle cx="24" cy="24" r="3.4" fill="#ffd9a0" />
+      <circle cx="40" cy="14" r="1.6" fill="#ffd9a0" opacity="0.8" />
+      <circle cx="9" cy="33" r="1.4" fill="#ffd9a0" opacity="0.7" />
+    </svg>
+  );
+}
+
+/** « Cortège funèbre » : un corbeau aux ailes ouvertes, qui fond sur sa proie. */
+function FuneralFlockGlyph() {
+  return (
+    <svg className="slot-glyph" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+      <path d="M3 25 C11 14 19 13 24 21 C29 13 37 14 45 25 C37 23 31 25 24 36 C17 25 11 23 3 25 Z" fill="#ff6a8a" opacity="0.94" />
+      <path d="M24 21 L24 36" stroke="#2a0c18" strokeWidth="1.5" strokeLinecap="round" opacity="0.8" />
+      <path d="M24 36 L27 41 L22 41 Z" fill="#ffd0da" />
+      <path d="M9 24 C14 19 19 19 22 23 M39 24 C34 19 29 19 26 23" stroke="#2a0c18" strokeWidth="1.1" fill="none" strokeLinecap="round" opacity="0.6" />
+    </svg>
+  );
+}
+
+/** Passive « Plume de cendre » : une plume claire. */
+function PassiveGlyph() {
+  return (
+    <svg className="slot-glyph slot-glyph--passive" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+      <path d="M10 40 C12 25 24 12 40 9 C38 23 28 36 10 40 Z" fill="#d9d4e6" opacity="0.9" />
+      <path d="M10 40 L33 15" stroke="#1b1230" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }

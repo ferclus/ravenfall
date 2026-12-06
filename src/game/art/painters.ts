@@ -1728,3 +1728,105 @@ export function paintSpark(ctx: Ctx): void {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, SPARK_SIZE, SPARK_SIZE);
 }
+
+export const CROW_W = 48;
+export const CROW_H = 36;
+export const CROW_ORIGIN = { x: 24, y: 18 };
+
+/**
+ * Corbeau en vol, vu de profil, bec à droite. Deux poses (`flap` 0 : ailes levées, 1 : ailes baissées)
+ * suffisent à animer un battement quand on alterne les deux images.
+ */
+export function paintCrow(ctx: Ctx, flap: 0 | 1): void {
+  const rim = 'rgba(176,120,255,0.8)';
+  const wing = (sx: number, sy: number, tipX: number, tipY: number, fill: string): void => {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.quadraticCurveTo(tipX + 6, tipY + (flap === 0 ? 10 : -10), tipX, tipY);
+    ctx.quadraticCurveTo(tipX + 14, tipY + (flap === 0 ? 14 : -14), sx + 8, sy + 2);
+    ctx.closePath();
+    ctx.fill();
+  };
+  const tipY = flap === 0 ? 3 : 33;
+  // Aile lointaine, plus sombre.
+  wing(22, 18, 11, tipY + (flap === 0 ? 3 : -3), '#0c0814');
+  // Queue.
+  ctx.fillStyle = '#120c1d';
+  ctx.beginPath();
+  ctx.moveTo(17, 19);
+  ctx.lineTo(4, 15.5);
+  ctx.lineTo(5, 22.5);
+  ctx.closePath();
+  ctx.fill();
+  // Corps et tête.
+  const body = ctx.createLinearGradient(0, 14, 0, 24);
+  body.addColorStop(0, '#2b1d44');
+  body.addColorStop(1, '#0f0a18');
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.ellipse(24, 19, 10, 5, -0.08, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(33.5, 16.5, 4.2, 0, Math.PI * 2);
+  ctx.fill();
+  // Bec.
+  ctx.fillStyle = '#3b2b57';
+  ctx.beginPath();
+  ctx.moveTo(36.5, 14.8);
+  ctx.lineTo(45, 17.2);
+  ctx.lineTo(36.5, 18.6);
+  ctx.closePath();
+  ctx.fill();
+  // Aile proche, avec un liseré de lumière violette.
+  wing(24, 17.5, 14, tipY, '#1b1230');
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(24, 17.5);
+  ctx.quadraticCurveTo(20, tipY + (flap === 0 ? 10 : -10), 14, tipY);
+  ctx.stroke();
+  // Œil.
+  ctx.fillStyle = '#f0dcff';
+  ctx.beginPath();
+  ctx.arc(34.6, 15.7, 1, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+export const FEATHER_W = 24;
+export const FEATHER_H = 12;
+
+/** Plume de corbeau qui tombe en tournoyant : sombre, avec un reflet violet sur la tranche. */
+export function paintFeather(ctx: Ctx): void {
+  const cy = FEATHER_H / 2;
+  const g = ctx.createLinearGradient(0, 0, FEATHER_W, 0);
+  g.addColorStop(0, '#0d0916');
+  g.addColorStop(0.7, '#2a1c42');
+  g.addColorStop(1, '#6a44aa');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(1, cy);
+  ctx.quadraticCurveTo(8, 0.5, 22, cy - 1);
+  ctx.quadraticCurveTo(14, FEATHER_H - 0.5, 1, cy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(210,170,255,0.7)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(1, cy);
+  ctx.lineTo(21, cy - 0.8);
+  ctx.stroke();
+}
+
+export const GLOW_SIZE = 64;
+
+/** Halo violet doux, à superposer en addition sous les éléments sombres (corbeaux) pour les détacher du décor. */
+export function paintGlow(ctx: Ctx): void {
+  const c = GLOW_SIZE / 2;
+  const g = ctx.createRadialGradient(c, c, 0, c, c, c);
+  g.addColorStop(0, 'rgba(190,120,255,0.55)');
+  g.addColorStop(0.45, 'rgba(140,70,230,0.22)');
+  g.addColorStop(1, 'rgba(110,40,200,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, GLOW_SIZE, GLOW_SIZE);
+}

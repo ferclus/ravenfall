@@ -35,7 +35,7 @@ export function HomePage({ onPlay, onPlayTraining }: HomePageProps) {
           <span className="mode-play-note">3 contre 3 ou 5 contre 5. Si personne n'est trouvé en 10 secondes, des bots complètent les équipes.</span>
         </button>
         <button type="button" className="mode-train" onClick={onPlayTraining}>
-          <span className="mode-train-name">Entraînement</span>
+          <span className="mode-train-name">Lancer l'entraînement</span>
           <span className="mode-train-note">Arène complète, mannequins, aucun adversaire.</span>
         </button>
         <ul className="mode-list">

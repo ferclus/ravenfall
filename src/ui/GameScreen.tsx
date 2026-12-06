@@ -162,6 +162,18 @@ function Controls({ inMatch }: { inMatch: boolean }) {
           </>
         )}
         <dt>
+          <kbd>W</kbd>
+        </dt>
+        <dd>Envol : bond vers le curseur</dd>
+        <dt>
+          <kbd>E</kbd>
+        </dt>
+        <dd>Nuée de cendres : zone au curseur</dd>
+        <dt>
+          <kbd>R</kbd>
+        </dt>
+        <dd>Cortège funèbre : sur l’ennemi visé</dd>
+        <dt>
           <kbd>Flèches</kbd>
         </dt>
         <dd>Déplacer la caméra (ou pousser le curseur au bord)</dd>

@@ -1,8 +1,8 @@
 // Test de bout en bout : construit le jeu, l'ouvre dans un vrai navigateur (Chromium via Playwright)
 // et le joue comme un joueur : accueil, entraînement, déplacement, collision, compétence, combat
-// (survol, attaque au clic droit, poursuite, élimination, portée), vie, mort et réapparition,
-// caméra, pause ; puis la recherche de partie (10 s, puis des bots), le 3v3 et le 5v5 avec leurs
-// scores et leur fin de partie.
+// (survol, attaque au clic droit, poursuite, élimination, portée), le kit de Corvane (passive, Q, W, E, R,
+// infobulles), vie, mort et réapparition, caméra, pause ; puis la recherche de partie (10 s, puis des bots),
+// le 3v3 et le 5v5 avec leurs scores et leur fin de partie.
 //
 //   npm run test:e2e
 //
@@ -62,13 +62,15 @@ try {
   });
 
   const game = (fn, arg) => page.evaluate(fn, arg);
+  // Nombre de points dont la somme de pixels a changé d'une sonde à l'autre (les points hors écran sont ignorés).
+  const changed = (a, b) => a.reduce((n, v, i) => n + (v !== null && b[i] !== null && Math.abs(v - b[i]) > 150 ? 1 : 0), 0);
 
   // ------------------------------------------------------------------ accueil
   console.log('Accueil');
   await page.goto(baseUrl);
   await page.getByRole('heading', { name: 'Ravenfall' }).waitFor();
-  const play = page.getByRole('button', { name: /^Entraînement/ });
-  check('le bouton « Entraînement » est visible', await play.isVisible());
+  const play = page.getByRole('button', { name: /Lancer l.entraînement/ });
+  check('le bouton « Lancer l\'entraînement » est visible', await play.isVisible());
   check('le bouton « Jouer » (3v3 / 5v5) est visible', await page.getByRole('button', { name: /^Jouer/ }).isVisible());
   check('le mode « Conquête » est annoncé comme à venir', await page.getByText('Conquête', { exact: true }).isVisible());
   await page.waitForTimeout(1600); // laisse finir l'animation du mot-symbole
@@ -108,7 +110,10 @@ try {
   check('les 16 sprites 3D sont appliqués à l\'atlas', rendered === 16, `${rendered} remplacés`);
   const maxHp = await game(() => window.__ravenfall.hero.maxHp);
   check('la barre de vie affiche la vie pleine', (await hpBar.innerText()).replace(/\s+/g, ' ').includes(`${maxHp} / ${maxHp}`), await hpBar.innerText());
-  check('la compétence Q est utilisable, W/E/R sont grisées', (await page.locator('.slot.is-locked').count()) === 3 && (await page.locator('.slot:not(.is-locked)').count()) === 1);
+  check(
+    'les quatre compétences et la passive sont disponibles',
+    (await page.locator('.slot--passive').count()) === 1 && (await page.locator('.slot:not(.slot--passive)').count()) === 4 && (await page.locator('.slot.is-locked').count()) === 0,
+  );
   await page.waitForTimeout(500);
   await page.screenshot({ path: join(shots, '2-depart.png') });
 
@@ -257,14 +262,187 @@ try {
   check('la compétence coûte du mana et se recharge', after.mana < before.mana && after.cd > 0, `mana ${before.mana.toFixed(0)} -> ${after.mana.toFixed(0)}, recharge ${after.cd.toFixed(1)} s`);
   await page.waitForTimeout(120);
   await page.screenshot({ path: join(shots, '7-impact.png') });
-  const qSlot = page.locator('.slot').first();
+  const slotOf = (slot) => page.locator('.slot:not(.slot--passive)').nth('QWER'.indexOf(slot));
+  const qSlot = slotOf('Q');
   check('le HUD affiche la recharge de Q', /recharge/.test((await qSlot.getAttribute('aria-label')) ?? ''), (await qSlot.getAttribute('aria-label')) ?? '');
   await page.keyboard.press('q');
   await page.waitForTimeout(100);
   check('Q est refusée pendant la recharge', (await game(() => window.__ravenfall.sim.projectiles.length)) === 0);
-  await page.keyboard.press('w');
-  await page.waitForTimeout(100);
-  check('une compétence pas encore implémentée ne plante pas', pageErrors.length === 0);
+
+  // --------------------------------------------------------- bond (W)
+  console.log('Bond (W)');
+  const feetOf = (id) => game((dummyId) => {
+    const g = window.__ravenfall;
+    const d = g.sim.dummies.find((x) => x.id === dummyId);
+    const p = g.worldToCanvas(d.pos.x, d.pos.y);
+    return { x: p.x, y: p.y, hp: d.hp, maxHp: d.maxHp, dist: Math.hypot(d.pos.x - g.hero.pos.x, d.pos.y - g.hero.pos.y) };
+  }, id);
+  const dummy0 = await game(() => window.__ravenfall.sim.dummies[0].id);
+  // On cherche une direction dégagée sur 450 u (ni mur, ni mannequin) qui garde le mannequin à portée de l'ultime.
+  const dashAim = await game(() => {
+    const g = window.__ravenfall;
+    const h = g.hero;
+    const d0 = g.sim.dummies[0];
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      let free = true;
+      for (let d = 20; d <= 480 && free; d += 20) {
+        const x = h.pos.x + Math.cos(a) * d;
+        const y = h.pos.y + Math.sin(a) * d;
+        if (g.sim.map.isBlockedAt(x, y) || g.sim.dummies.some((m) => Math.hypot(m.pos.x - x, m.pos.y - y) < 90)) free = false;
+      }
+      const end = { x: h.pos.x + Math.cos(a) * 450, y: h.pos.y + Math.sin(a) * 450 };
+      if (free && Math.hypot(end.x - d0.pos.x, end.y - d0.pos.y) < 560) return { x: end.x, y: end.y, canvas: g.worldToCanvas(end.x, end.y) };
+    }
+    return null;
+  });
+  check('une direction de bond dégagée existe', dashAim !== null);
+  if (dashAim) {
+    const onScreen = dashAim.canvas.x > 360 && dashAim.canvas.x < 1260 && dashAim.canvas.y > 40 && dashAim.canvas.y < 600;
+    check('le point visé par le bond est à l\'écran', onScreen, `(${dashAim.canvas.x.toFixed(0)}, ${dashAim.canvas.y.toFixed(0)})`);
+    await page.mouse.move(dashAim.canvas.x, dashAim.canvas.y);
+    const dashFrom = await game(() => ({ x: window.__ravenfall.hero.pos.x, y: window.__ravenfall.hero.pos.y, t: window.__ravenfall.sim.time, mana: window.__ravenfall.hero.mana }));
+    await page.keyboard.press('w');
+    await page.waitForTimeout(60);
+    const flight = await game(() => {
+      const h = window.__ravenfall.hero;
+      return { dashing: h.dash !== null, x: h.pos.x, y: h.pos.y };
+    });
+    check('W lance un bond : en quelques instants le héros est déjà loin de son point de départ', flight.dashing && Math.hypot(flight.x - dashFrom.x, flight.y - dashFrom.y) > 40, `${Math.hypot(flight.x - dashFrom.x, flight.y - dashFrom.y).toFixed(0)} u`);
+    await game(() => window.__ravenfall.setPaused(true)); // image figée en plein vol
+    await page.screenshot({ path: join(shots, '16-bond.png') });
+    await game(() => window.__ravenfall.setPaused(false));
+    await page.waitForFunction(() => window.__ravenfall.hero.dash === null, null, { timeout: 2000 });
+    const dashTo = await game(() => ({ x: window.__ravenfall.hero.pos.x, y: window.__ravenfall.hero.pos.y, t: window.__ravenfall.sim.time, cd: window.__ravenfall.hero.cooldowns.W, mana: window.__ravenfall.hero.mana }));
+    const travelled = Math.hypot(dashTo.x - dashFrom.x, dashTo.y - dashFrom.y);
+    const along = ((dashTo.x - dashFrom.x) * (dashAim.x - dashFrom.x) + (dashTo.y - dashFrom.y) * (dashAim.y - dashFrom.y)) / (travelled * 450);
+    check('le bond couvre 450 unités, en ligne droite vers le curseur', Math.abs(travelled - 450) < 5 && along > 0.999, `${travelled.toFixed(1)} u, alignement ${along.toFixed(4)}`);
+    check('le bond est bien plus rapide qu\'une marche (0,25 s au lieu de 1,4 s)', dashTo.t - dashFrom.t < 0.45, `${(dashTo.t - dashFrom.t).toFixed(2)} s`);
+    check('W coûte 50 de mana et se recharge 9 s', dashFrom.mana - dashTo.mana > 44 && dashFrom.mana - dashTo.mana < 52 && dashTo.cd > 8.4, `mana -${(dashFrom.mana - dashTo.mana).toFixed(1)}, recharge ${dashTo.cd.toFixed(1)} s`);
+    check('le HUD affiche la recharge de W', /recharge/.test((await slotOf('W').getAttribute('aria-label')) ?? ''));
+    await page.keyboard.press('w');
+    await page.waitForTimeout(100);
+    check('W est refusée pendant la recharge', (await game(() => window.__ravenfall.hero.dash)) === null);
+  }
+
+  // ------------------------------------------- Nuée de cendres (E), zone retardée
+  console.log('Nuée de cendres (E)');
+  const e0 = await feetOf(dummy0);
+  check('le mannequin est à portée de la zone (700 u + son rayon)', e0.dist < 700 + 170, `${e0.dist.toFixed(0)} u`);
+  // Sonde de pixels sur le contour de la zone : il doit apparaître pendant l'annonce, puis disparaître après l'impact.
+  const probeZone = () => game((id) => {
+    const g = window.__ravenfall;
+    const d = g.sim.dummies.find((x) => x.id === id);
+    const c = document.querySelector('canvas.game-canvas');
+    const ctx = c.getContext('2d');
+    const k = c.width / c.clientWidth;
+    const sums = [];
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const p = g.worldToCanvas(d.pos.x + Math.cos(a) * 170, d.pos.y + Math.sin(a) * 170);
+      if (p.x < 4 || p.y < 4 || p.x > c.clientWidth - 4 || p.y > c.clientHeight - 4) { sums.push(null); continue; }
+      const data = ctx.getImageData(Math.round(p.x * k) - 2, Math.round(p.y * k) - 2, 5, 5).data;
+      let sum = 0;
+      for (let j = 0; j < data.length; j += 4) sum += data[j] + data[j + 1] + data[j + 2];
+      sums.push(sum);
+    }
+    return sums;
+  }, dummy0);
+  await page.mouse.move(e0.x, e0.y);
+  await page.waitForTimeout(150);
+  const zoneBefore = await probeZone();
+  const eMana = await game(() => window.__ravenfall.hero.mana);
+  await page.keyboard.press('e');
+  await page.waitForTimeout(150);
+  const zoneInfo = await game(() => {
+    const z = window.__ravenfall.sim.zones[0];
+    return z ? { count: window.__ravenfall.sim.zones.length, radius: z.radius, remaining: z.remaining, delay: z.delay } : null;
+  });
+  const eAfter = await game(() => ({ mana: window.__ravenfall.hero.mana, cd: window.__ravenfall.hero.cooldowns.E }));
+  check('E pose une zone au sol qui n\'a pas encore frappé', zoneInfo !== null && zoneInfo.count === 1 && zoneInfo.remaining > 0.3 && zoneInfo.remaining < zoneInfo.delay, JSON.stringify(zoneInfo));
+  // On sonde plus tard dans l'annonce, quand l'onde de lancement est éteinte : seul le contour de la zone peut encore changer ces points.
+  await page.waitForTimeout(250);
+  const zoneDuring = await probeZone();
+  const zoneVisible = zoneBefore.filter((v) => v !== null).length;
+  const zoneShown = changed(zoneBefore, zoneDuring);
+  check('le contour de la zone est dessiné pendant l\'annonce', zoneVisible >= 12 && zoneShown >= zoneVisible / 2, `${zoneShown} / ${zoneVisible} points modifiés`);
+  await game(() => window.__ravenfall.setPaused(true));
+  await page.screenshot({ path: join(shots, '17-zone.png') });
+  await game(() => window.__ravenfall.setPaused(false));
+  const e1 = await feetOf(dummy0);
+  check('pendant l\'annonce, la zone n\'a encore blessé personne', e1.hp === e0.hp, `${e0.hp} -> ${e1.hp}`);
+  await page.waitForFunction(() => window.__ravenfall.sim.zones.length === 0, null, { timeout: 2000 });
+  await page.waitForTimeout(60);
+  const e2 = await feetOf(dummy0);
+  check('la zone éclate après 0,6 s : 70 dégâts magiques au mannequin', e0.hp - e2.hp === 70, `${e0.hp} -> ${e2.hp}`);
+  check('E coûte 60 de mana et se recharge 8 s', eMana - eAfter.mana > 55 && eMana - eAfter.mana < 61 && eAfter.cd > 7.6 && eAfter.cd <= 8, `mana -${(eMana - eAfter.mana).toFixed(1)}, recharge ${eAfter.cd.toFixed(1)} s`);
+  await page.waitForTimeout(1400); // laisse finir les effets d'impact avant de relire le contour
+  const zoneGone = changed(zoneBefore, await probeZone());
+  check('une fois la zone éclatée, son contour disparaît', zoneGone <= 3, `${zoneGone} points encore modifiés`);
+
+  // ------------------------------------------------- Cortège funèbre (R), ultime ciblé
+  console.log('Cortège funèbre (R)');
+  const manaBeforeR = await game(() => window.__ravenfall.hero.mana);
+  // Sans ennemi sous le curseur, R n'a pas de cible : refusée, sans coût ni recharge.
+  await page.mouse.move(dashAim ? dashAim.canvas.x : 700, dashAim ? dashAim.canvas.y : 300);
+  await page.waitForTimeout(150);
+  await page.keyboard.press('r');
+  await page.waitForTimeout(150);
+  const noTarget = await game(() => ({ missiles: window.__ravenfall.sim.missiles.length, cd: window.__ravenfall.hero.cooldowns.R, mana: window.__ravenfall.hero.mana }));
+  check('R sans cible est refusée : rien n\'est lancé, ni mana, ni recharge', noTarget.missiles === 0 && noTarget.cd === 0 && noTarget.mana >= manaBeforeR, JSON.stringify(noTarget));
+  // Mannequin hors de portée (650 u) : « Trop loin », sans coût.
+  const far = await game(() => {
+    const g = window.__ravenfall;
+    const m = g.sim.dummies.find((d) => Math.hypot(d.pos.x - g.hero.pos.x, d.pos.y - g.hero.pos.y) > 700);
+    if (!m) return null;
+    const p = g.worldToCanvas(m.pos.x, m.pos.y);
+    return { id: m.id, x: p.x, y: p.y - 50 * g.camera.zoom };
+  });
+  if (far && far.x > 0 && far.x < 1280 && far.y > 0 && far.y < 600) {
+    await page.mouse.move(far.x, far.y);
+    await page.waitForTimeout(150);
+    await page.keyboard.press('r');
+    await page.waitForTimeout(150);
+    const tooFar = await game(() => ({ missiles: window.__ravenfall.sim.missiles.length, cd: window.__ravenfall.hero.cooldowns.R }));
+    check('R sur un ennemi hors de portée est refusée', tooFar.missiles === 0 && tooFar.cd === 0, JSON.stringify(tooFar));
+  } else {
+    console.log('  info  aucun mannequin hors de portée visible à l\'écran : refus « trop loin » couvert par les tests unitaires');
+  }
+  const r0 = await feetOf(dummy0);
+  const bodyY = r0.y - 50 * (await game(() => window.__ravenfall.camera.zoom));
+  await page.mouse.move(r0.x, bodyY);
+  await page.waitForTimeout(150);
+  const rBefore = await feetOf(dummy0);
+  await page.keyboard.press('r');
+  await page.waitForTimeout(110);
+  const rFlight = await game(() => ({ missiles: window.__ravenfall.sim.missiles.length, ability: window.__ravenfall.sim.missiles[0]?.abilityId ?? null }));
+  check('R lance un vol de corbeaux qui poursuit la cible', rFlight.missiles === 1 && rFlight.ability === 'corvane-r', JSON.stringify(rFlight));
+  await game(() => window.__ravenfall.setPaused(true));
+  await page.screenshot({ path: join(shots, '18-ultime.png') });
+  await game(() => window.__ravenfall.setPaused(false));
+  await page.waitForFunction(() => window.__ravenfall.sim.missiles.length === 0, null, { timeout: 3000 });
+  await page.waitForTimeout(60);
+  const rAfter = await feetOf(dummy0);
+  const expectedR = 150 + 0.35 * (rBefore.maxHp - rBefore.hp);
+  check('R inflige 150 dégâts magiques + 35 % de la vie manquante, sans jamais rater', Math.abs(rBefore.hp - rAfter.hp - expectedR) < 1, `${rBefore.hp.toFixed(1)} -> ${rAfter.hp.toFixed(1)} (attendu -${expectedR.toFixed(1)})`);
+  const rCd = await game(() => window.__ravenfall.hero.cooldowns.R);
+  check('R se recharge 40 s', rCd > 38, `${rCd.toFixed(1)} s`);
+  await page.waitForTimeout(500);
+
+  // ---------------------------------------------------------- infobulles
+  console.log('Infobulles du HUD');
+  const wraps = page.locator('.slot-wrap');
+  await wraps.nth(3).hover(); // passive, Q, W, E, R : le quatrième est E
+  const eTip = wraps.nth(3).locator('.slot-tip');
+  await eTip.waitFor({ state: 'visible' });
+  const eTipText = (await eTip.innerText()).replace(/\s+/g, ' ');
+  check('l\'infobulle de E donne le nom, le coût, la recharge et les vrais chiffres', /Nuée de cendres/.test(eTipText) && /60 mana/.test(eTipText) && /8 s/.test(eTipText) && /70 dégâts/.test(eTipText) && /40 %/.test(eTipText), eTipText);
+  await page.screenshot({ path: join(shots, '19-infobulle.png') });
+  await wraps.nth(0).hover();
+  const pTip = wraps.nth(0).locator('.slot-tip');
+  await pTip.waitFor({ state: 'visible' });
+  check('l\'infobulle de la passive explique son effet', /Plume de cendre/.test(await pTip.innerText()) && /45/.test(await pTip.innerText()));
+  await page.mouse.move(640, 360);
 
   // ---------------------------------------------------------------- combat
   console.log('Combat');
@@ -299,8 +477,21 @@ try {
   // Clic droit sur le corps d'un mannequin hors de portée : le héros s'approche puis frappe.
   const preAttack = await heroPos();
   const victim = await bodyOf(dummyIds[1]);
+  // Enregistre chaque coup reçu par le mannequin (toutes les 10 ms, bien plus vite que l'attaque : 0,85 coup/s).
+  await game((id) => {
+    const d = window.__ravenfall.sim.dummies.find((x) => x.id === id);
+    window.__hits = [];
+    let last = d.hp;
+    window.__hitTimer = setInterval(() => {
+      if (d.hp < last) window.__hits.push(last - d.hp);
+      last = d.hp;
+    }, 10);
+  }, dummyIds[1]);
   await page.mouse.click(victim.x, victim.y, { button: 'right' });
-  const targeted = await game(() => window.__ravenfall.hero.attackTarget);
+  // Le clic est traité à l'image suivante : on laisse jusqu'à une seconde plutôt que de lire à l'instant même.
+  const targeted = await page
+    .waitForFunction((id) => window.__ravenfall.hero.attackTarget === id, dummyIds[1], { timeout: 1000 })
+    .then(() => dummyIds[1], () => game(() => window.__ravenfall.hero.attackTarget));
   check('un clic droit sur un ennemi lui ordonne l\'attaque (au lieu de se déplacer)', targeted === dummyIds[1], String(targeted));
   await page.waitForFunction((id) => {
     const d = window.__ravenfall.sim.dummies.find((x) => x.id === id);
@@ -316,6 +507,9 @@ try {
   check('le héros s\'est rapproché avant de frapper', Math.hypot(postHit.x - preAttack.x, postHit.y - preAttack.y) > 100, `${Math.hypot(postHit.x - preAttack.x, postHit.y - preAttack.y).toFixed(0)} u parcourues`);
   check('le premier coup inflige les dégâts de l\'attaque de base', firstHit.damage === firstHit.expected, `${firstHit.damage} dégâts`);
   check('il frappe depuis sa portée d\'attaque', firstHit.dist <= firstHit.reach, `distance ${firstHit.dist.toFixed(0)} u pour ${firstHit.reach} u de portée`);
+  await page.waitForTimeout(150);
+  const pips = await game(() => ({ stacks: window.__ravenfall.hero.passiveStacks, on: document.querySelectorAll('.slot-pip.is-on').length, total: document.querySelectorAll('.slot-pip').length }));
+  check('la passive compte le coup : une pastille allumée sur deux', pips.stacks === 1 && pips.on === 1 && pips.total === 2, JSON.stringify(pips));
   const duringText = (await targetFrame.isVisible()) ? (await targetFrame.innerText()).replace(/\s+/g, ' ') : '';
   check('le cadre de cible suit l\'ennemi attaqué', /Mannequin/.test(duringText) && /Armure 0/.test(duringText), duringText);
   await page.waitForTimeout(1300);
@@ -324,6 +518,13 @@ try {
   await page.waitForFunction((id) => !window.__ravenfall.sim.dummies.find((x) => x.id === id).alive, dummyIds[1], { timeout: 25000 });
   await page.waitForTimeout(150);
   const kill = await game(() => ({ kills: window.__ravenfall.hero.kills, target: window.__ravenfall.hero.attackTarget, pathLength: window.__ravenfall.hero.path.length }));
+  const hits = await game(() => {
+    clearInterval(window.__hitTimer);
+    return window.__hits;
+  });
+  const basic = await game(() => window.__ravenfall.hero.attackDamage);
+  check('Plume de cendre : les deux premiers coups sont normaux, le troisième inflige 45 dégâts magiques de plus', hits.length >= 6 && hits[0] === basic && hits[1] === basic && hits[2] === basic + 45, hits.slice(0, 7).join(', '));
+  check('le cycle recommence : les coups 4 et 5 sont normaux, le sixième est renforcé', hits[3] === basic && hits[4] === basic && hits[5] === basic + 45, hits.slice(3, 7).join(', '));
   check('le mannequin tombe : une élimination, plus de cible, le héros s\'arrête', kill.kills === 1 && kill.target === null && kill.pathLength === 0, JSON.stringify(kill));
   check('le HUD affiche les éliminations', (await page.getByText('Éliminations 1 · Morts 0').count()) === 1);
   await page.screenshot({ path: join(shots, '9-elimination.png') });
@@ -348,7 +549,6 @@ try {
     }
     return sums;
   });
-  const changed = (a, b) => a.reduce((n, v, i) => n + (v !== null && b[i] !== null && Math.abs(v - b[i]) > 150 ? 1 : 0), 0);
   const rangeOff = await probeRange();
   await page.keyboard.down('c');
   await page.waitForTimeout(200);
@@ -380,7 +580,14 @@ try {
   check('Y verrouille la caméra (affiché dans l\'interface)', (await page.getByText('Caméra verrouillée').count()) === 1 && (await cam()).locked);
   const sp = await heroPos();
   await clickWorld(sp.x + 5 * 64, sp.y - 3 * 64);
-  await page.waitForTimeout(1500);
+  // Le héros doit être arrivé : une caméra qui suit retarde forcément de quelques pixels sur un héros en marche.
+  // Le clic n'est traité qu'à l'image suivante : on attend d'abord que le héros parte, puis qu'il s'arrête.
+  await page.waitForFunction(() => window.__ravenfall.hero.moving || window.__ravenfall.hero.path.length > 0, null, { timeout: 2000 });
+  await page.waitForFunction(() => {
+    const h = window.__ravenfall.hero;
+    return !h.moving && h.path.length === 0;
+  }, null, { timeout: 8000 });
+  await page.waitForTimeout(500);
   const lockedCam = await cam();
   const heroIso2 = await game(() => {
     const h = window.__ravenfall.hero;
@@ -552,6 +759,28 @@ try {
 
   check('aucune erreur dans la console du navigateur pendant les parties à plusieurs', pageErrors.length === 0, pageErrors.join(' | '));
 
+  // ------------------------------------------------------------- mouvement réduit
+  console.log('Réglage « réduire les animations »');
+  const shakeOf = (p) => p.evaluate(() => {
+    const fx = window.__ravenfall.effects;
+    fx.shake(1);
+    return fx.shakeOffset(0.37);
+  });
+  const lively = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  await lively.goto(baseUrl);
+  await lively.getByRole('button', { name: /Lancer l.entraînement/ }).click();
+  await lively.getByRole('progressbar', { name: 'Points de vie' }).waitFor();
+  const livelyShake = await shakeOf(lively);
+  await lively.close();
+  const calm = await browser.newPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' });
+  await calm.goto(baseUrl);
+  await calm.getByRole('button', { name: /Lancer l.entraînement/ }).click();
+  await calm.getByRole('progressbar', { name: 'Points de vie' }).waitFor();
+  const calmShake = await shakeOf(calm);
+  await calm.close();
+  check('par défaut, un impact fait trembler l\'écran', Math.hypot(livelyShake.x, livelyShake.y) > 1, JSON.stringify(livelyShake));
+  check('avec « réduire les animations », l\'écran ne tremble plus', calmShake.x === 0 && calmShake.y === 0, JSON.stringify(calmShake));
+
   // ------------------------------------------------------------- repli : sprites 3D introuvables
   console.log('Repli sans les sprites 3D');
   const bare = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -559,7 +788,7 @@ try {
   bare.on('pageerror', (e) => bareErrors.push(e.message));
   await bare.route('**/sprites/atlas.png', (route) => route.abort());
   await bare.goto(baseUrl);
-  await bare.getByRole('button', { name: /^Entraînement/ }).click();
+  await bare.getByRole('button', { name: /Lancer l.entraînement/ }).click();
   await bare.getByRole('progressbar', { name: 'Points de vie' }).waitFor();
   const bareState = await bare.evaluate(() => ({ rendered: window.__ravenfall.renderedSprites, time: window.__ravenfall.sim.time }));
   await bare.waitForTimeout(400);
