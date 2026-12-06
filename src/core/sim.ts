@@ -88,10 +88,14 @@ export class Simulation {
 
   // ---------------------------------------------------------------- création
 
-  spawnHero(championId: string, team: Team): Hero {
+  /**
+   * Fait apparaître un héros. Sans `at`, il apparaît au point de base de son équipe ;
+   * en partie à plusieurs, chaque coéquipier reçoit un point voisin pour ne pas se superposer.
+   */
+  spawnHero(championId: string, team: Team, at?: Vec2): Hero {
     const def = CHAMPIONS[championId];
     if (!def) throw new Error(`Champion inconnu : ${championId}`);
-    const spawn = this.map.spawns[team];
+    const spawn = at ?? this.map.spawns[team];
     const s = def.stats;
     const hero: Hero = {
       id: `hero-${this.nextId++}`,
@@ -101,6 +105,7 @@ export class Simulation {
       pos: { x: spawn.x, y: spawn.y },
       prevPos: { x: spawn.x, y: spawn.y },
       facing: spawnFacing(team),
+      spawn: { x: spawn.x, y: spawn.y },
       radius: s.radius,
       hp: s.maxHp,
       maxHp: s.maxHp,
@@ -461,7 +466,7 @@ export class Simulation {
   }
 
   private respawnHero(hero: Hero): void {
-    const spawn = this.map.spawns[hero.team];
+    const spawn = hero.spawn;
     hero.pos.x = spawn.x;
     hero.pos.y = spawn.y;
     hero.prevPos.x = spawn.x;

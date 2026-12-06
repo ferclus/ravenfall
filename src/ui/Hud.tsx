@@ -1,10 +1,35 @@
-import { useSyncExternalStore } from 'react';
-import type { AbilityHud } from '../shared/hudStore';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { AbilityHud, MatchHud } from '../shared/hudStore';
 import { hudStore } from '../shared/hudStore';
+import { Scoreboard, formatClock } from './Scoreboard';
 
 /** Interface de combat : état de la caméra, vie, mana et compétences du héros. */
 export function Hud() {
   const hud = useSyncExternalStore(hudStore.subscribe, hudStore.getState);
+  const [showScores, setShowScores] = useState(false);
+
+  // Tab maintenu : tableau des scores (parties à plusieurs seulement).
+  useEffect(() => {
+    const down = (e: KeyboardEvent): void => {
+      // En entraînement, Tab garde son rôle normal de navigation au clavier.
+      if (e.key !== 'Tab' || hudStore.getState().match === null) return;
+      e.preventDefault();
+      setShowScores(true);
+    };
+    const up = (e: KeyboardEvent): void => {
+      if (e.key === 'Tab') setShowScores(false);
+    };
+    const hide = (): void => setShowScores(false);
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', hide);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', hide);
+    };
+  }, []);
+
   if (!hud.ready) return null;
 
   const hpRatio = hud.hp / hud.maxHp;
@@ -22,8 +47,15 @@ export function Hud() {
         </span>
       </div>
 
+      {hud.match && <MatchBar match={hud.match} />}
+      {hud.match && showScores && !hud.match.result && (
+        <section className="scoreboard-pop" aria-label="Tableau des scores">
+          <Scoreboard match={hud.match} />
+        </section>
+      )}
+
       {hud.target && (
-        <section className="target-frame" aria-label="Cible">
+        <section className={`target-frame${hud.match ? ' target-frame--below' : ''}`} aria-label="Cible">
           <span className="target-name">{hud.target.name}</span>
           <div
             className="bar bar--target"
@@ -98,6 +130,21 @@ export function Hud() {
         </ol>
       </section>
     </>
+  );
+}
+
+/** Score des deux équipes et temps restant, en haut au centre. */
+function MatchBar({ match }: { match: MatchHud }) {
+  const urgent = match.timeLeft <= 30 && !match.result;
+  return (
+    <div className="match-bar" role="status" aria-label={`${match.label} : bleus ${match.scoreBlue}, rouges ${match.scoreRed}`}>
+      <span className={`match-score match-score--blue${match.yourTeam === 'blue' ? ' is-yours' : ''}`}>{match.scoreBlue}</span>
+      <span className={`match-clock${urgent ? ' is-urgent' : ''}`}>{formatClock(match.timeLeft)}</span>
+      <span className={`match-score match-score--red${match.yourTeam === 'red' ? ' is-yours' : ''}`}>{match.scoreRed}</span>
+      <span className="match-goal">
+        {match.label} · premier à {match.scoreLimit} · <kbd>Tab</kbd> scores
+      </span>
+    </div>
   );
 }
 

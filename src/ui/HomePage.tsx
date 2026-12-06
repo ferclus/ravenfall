@@ -1,16 +1,14 @@
 import { mulberry32 } from '../core/math';
 
 interface HomePageProps {
+  /** Ouvre l'écran de recherche de partie (3v3 / 5v5). */
+  onPlay: () => void;
   onPlayTraining: () => void;
 }
 
-const UPCOMING_MODES = [
-  { name: '5 contre 5', note: 'Trois voies, une jungle, deux bases.' },
-  { name: '3 contre 3', note: 'Équipes réduites, parties plus courtes.' },
-  { name: 'Conquête', note: 'Un mode à part, pensé plus tard.' },
-] as const;
+const UPCOMING_MODES = [{ name: 'Conquête', note: 'Un mode à part, pensé plus tard.' }] as const;
 
-export function HomePage({ onPlayTraining }: HomePageProps) {
+export function HomePage({ onPlay, onPlayTraining }: HomePageProps) {
   return (
     <main className="home">
       <Scene />
@@ -32,9 +30,13 @@ export function HomePage({ onPlayTraining }: HomePageProps) {
       </header>
 
       <nav className="modes" aria-label="Modes de jeu">
-        <button type="button" className="mode-play" onClick={onPlayTraining}>
-          <span className="mode-play-name">Lancer l'entraînement</span>
-          <span className="mode-play-note">Arène complète, mannequins, aucun adversaire.</span>
+        <button type="button" className="mode-play" onClick={onPlay}>
+          <span className="mode-play-name">Jouer</span>
+          <span className="mode-play-note">3 contre 3 ou 5 contre 5. Si personne n'est trouvé en 10 secondes, des bots complètent les équipes.</span>
+        </button>
+        <button type="button" className="mode-train" onClick={onPlayTraining}>
+          <span className="mode-train-name">Entraînement</span>
+          <span className="mode-train-note">Arène complète, mannequins, aucun adversaire.</span>
         </button>
         <ul className="mode-list">
           {UPCOMING_MODES.map((mode) => (
@@ -70,7 +72,8 @@ const FLIGHT = [
   { x: 860, y: 270, s: 0.55, r: 6 },
 ] as const;
 
-function Scene() {
+/** Décor nocturne partagé par l'accueil et l'écran de recherche de partie. */
+export function Scene() {
   return (
     <svg
       className="scene"

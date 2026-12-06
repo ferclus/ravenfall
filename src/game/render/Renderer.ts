@@ -54,8 +54,16 @@ type Entity =
   | { kind: 'projectile'; depth: number; projectile: Projectile }
   | { kind: 'missile'; depth: number; missile: Missile };
 
+/** Nom affiché au-dessus d'un héros (parties à plusieurs). `you` met en avant le héros du joueur. */
+export interface HeroLabel {
+  text: string;
+  you: boolean;
+}
+
 export interface FrameInput {
   sim: Simulation;
+  /** Noms à afficher au-dessus des héros, par identifiant de héros ; absent = aucun nom (entraînement). */
+  labels?: ReadonlyMap<string, HeroLabel>;
   /** Cible survolée par le curseur, ou null. */
   hoverId: string | null;
   /** Cible d'attaque du héros du joueur, ou null. */
@@ -325,12 +333,30 @@ export class Renderer {
       const color = hero.team === 'blue' ? '#4fb4ff' : '#ff6a7a';
       this.bar(x, y, HERO_BAR.w, HERO_BAR.h, hero.hp / hero.maxHp, '#4fcf8e', color);
       this.bar(x, y + HERO_BAR.h + 2, HERO_BAR.w, 4, hero.mana / hero.maxMana, '#5b8cff', null);
+      const label = f.labels?.get(hero.id);
+      if (label) this.label(p.x, y - 6, label, color);
     }
     for (const d of f.sim.dummies) {
       if (!d.alive) continue;
       const p = worldToScreen(d.pos.x, d.pos.y);
       this.bar(p.x - DUMMY_BAR.w / 2, p.y - DUMMY_BAR.lift, DUMMY_BAR.w, DUMMY_BAR.h, d.hp / d.maxHp, '#d8a24a', null);
     }
+  }
+
+  /** Nom d'un héros, centré au-dessus de sa barre de vie, avec un contour sombre pour rester lisible sur tous les décors. */
+  private label(cx: number, baseY: number, label: HeroLabel, teamColor: string): void {
+    const { ctx } = this;
+    ctx.save();
+    ctx.font = `${label.you ? 'bold ' : ''}14px "Trebuchet MS", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(8, 6, 12, 0.9)';
+    ctx.strokeText(label.text, cx, baseY);
+    ctx.fillStyle = label.you ? '#ffffff' : teamColor;
+    ctx.fillText(label.text, cx, baseY);
+    ctx.restore();
   }
 
   private bar(x: number, y: number, w: number, h: number, ratio: number, fill: string, edge: string | null): void {

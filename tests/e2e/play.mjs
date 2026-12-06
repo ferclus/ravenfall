@@ -1,7 +1,8 @@
 // Test de bout en bout : construit le jeu, l'ouvre dans un vrai navigateur (Chromium via Playwright)
 // et le joue comme un joueur : accueil, entraînement, déplacement, collision, compétence, combat
 // (survol, attaque au clic droit, poursuite, élimination, portée), vie, mort et réapparition,
-// caméra, pause.
+// caméra, pause ; puis la recherche de partie (10 s, puis des bots), le 3v3 et le 5v5 avec leurs
+// scores et leur fin de partie.
 //
 //   npm run test:e2e
 //
@@ -66,11 +67,10 @@ try {
   console.log('Accueil');
   await page.goto(baseUrl);
   await page.getByRole('heading', { name: 'Ravenfall' }).waitFor();
-  const play = page.getByRole('button', { name: /Lancer l.entraînement/ });
-  check('le bouton « Lancer l\'entraînement » est visible', await play.isVisible());
-  for (const mode of ['5 contre 5', '3 contre 3', 'Conquête']) {
-    check(`le mode « ${mode} » est annoncé comme à venir`, await page.getByText(mode, { exact: true }).isVisible());
-  }
+  const play = page.getByRole('button', { name: /^Entraînement/ });
+  check('le bouton « Entraînement » est visible', await play.isVisible());
+  check('le bouton « Jouer » (3v3 / 5v5) est visible', await page.getByRole('button', { name: /^Jouer/ }).isVisible());
+  check('le mode « Conquête » est annoncé comme à venir', await page.getByText('Conquête', { exact: true }).isVisible());
   await page.waitForTimeout(1600); // laisse finir l'animation du mot-symbole
 
   // Le titre ne doit jamais recouvrir le menu ni dépasser de l'écran, quelle que soit la taille de la fenêtre.
@@ -451,6 +451,107 @@ try {
 
   check('aucune erreur dans la console du navigateur', pageErrors.length === 0, pageErrors.join(' | '));
 
+  // ------------------------------------------------- recherche de partie et 3v3
+  console.log('Recherche de partie');
+  await page.getByRole('button', { name: /^Jouer/ }).click();
+  await page.getByRole('heading', { name: 'Trouver une partie' }).waitFor();
+  check('3 contre 3 et 5 contre 5 sont proposés', (await page.getByRole('radio', { name: /3 contre 3/ }).isVisible()) && (await page.getByRole('radio', { name: /5 contre 5/ }).isVisible()));
+  await page.screenshot({ path: join(shots, '16-lobby.png') });
+
+  await page.getByLabel('Votre pseudo').fill('Test');
+  await page.getByRole('radio', { name: /3 contre 3/ }).click();
+  await page.getByRole('button', { name: 'Chercher une partie' }).click();
+  await page.getByRole('heading', { name: 'Recherche en cours…' }).waitFor();
+  check('la recherche annonce « 1 / 6 » joueurs trouvés', (await page.locator('.search-count').innerText()).replace(/\s+/g, ' ').includes('1 / 6'));
+  await page.waitForTimeout(2200);
+  const countdown = await page.locator('.search-note').innerText();
+  check('le compte à rebours avant les bots descend', /dans [5-8] s/.test(countdown), countdown);
+  await page.screenshot({ path: join(shots, '17-recherche.png') });
+
+  await page.getByRole('button', { name: 'Annuler la recherche' }).click();
+  await page.getByRole('heading', { name: 'Trouver une partie' }).waitFor();
+  check('annuler la recherche ramène au choix du mode', true);
+
+  // Recherche complète : les bots arrivent au bout de 10 s.
+  await page.getByRole('button', { name: 'Chercher une partie' }).click();
+  const searchStart = Date.now();
+  await page.getByRole('heading', { name: 'Partie trouvée' }).waitFor({ timeout: 20000 });
+  const waited = (Date.now() - searchStart) / 1000;
+  check('la partie est lancée avec des bots après environ 10 s', waited >= 9.5 && waited <= 12.5, `${waited.toFixed(1)} s`);
+  check('le 3v3 compte 6 joueurs : vous + 5 bots', (await page.locator('.roster-list li').count()) === 6 && (await page.locator('.roster-list li', { hasText: 'bot' }).count()) === 5);
+  check('votre pseudo est dans l\'équipe bleue', (await page.locator('.roster-team--blue li.is-you', { hasText: 'Test' }).count()) === 1);
+  await page.screenshot({ path: join(shots, '18-partie-trouvee.png') });
+
+  console.log('Partie 3v3');
+  await page.waitForFunction(() => window.__ravenfall !== undefined, undefined, { timeout: 8000 });
+  await page.getByRole('progressbar', { name: 'Points de vie' }).waitFor();
+  check('la partie a 6 héros et un joueur humain côté bleu', await game(() => window.__ravenfall.sim.heroes.length === 6 && window.__ravenfall.hero.team === 'blue'));
+  check('la barre de score est affichée (3 contre 3, premier à 15)', (await page.locator('.match-goal').innerText()).includes('3 contre 3') && (await page.locator('.match-goal').innerText()).includes('15'));
+  check('le bouton « Se blesser » n\'existe pas en partie', (await page.getByRole('button', { name: /Se blesser/ }).count()) === 0);
+
+  const startPos = await game(() => window.__ravenfall.sim.heroes.map((h) => ({ x: h.pos.x, y: h.pos.y, human: h === window.__ravenfall.hero })));
+  await page.waitForTimeout(5000);
+  const laterPos = await game(() => window.__ravenfall.sim.heroes.map((h) => ({ x: h.pos.x, y: h.pos.y })));
+  const botsMoved = startPos.every((b, i) => b.human || Math.hypot(laterPos[i].x - b.x, laterPos[i].y - b.y) > 400);
+  const humanStill = startPos.every((b, i) => !b.human || Math.hypot(laterPos[i].x - b.x, laterPos[i].y - b.y) < 1);
+  check('en 5 s, les 5 bots avancent sur leur voie et le joueur reste où il est', botsMoved && humanStill);
+
+  await page.keyboard.down('Tab');
+  await page.waitForTimeout(150);
+  check('Tab affiche le tableau des scores (6 lignes)', (await page.locator('.scoreboard-pop .score-row').count()) === 6);
+  await page.screenshot({ path: join(shots, '19-partie-scores.png') });
+  await page.keyboard.up('Tab');
+  await page.waitForTimeout(150);
+  check('relâcher Tab le referme', (await page.locator('.scoreboard-pop').count()) === 0);
+
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Partie en pause' }).waitFor();
+  check('en partie, la pause propose d\'abandonner', await page.getByRole('button', { name: 'Abandonner la partie' }).isVisible());
+  await page.getByRole('button', { name: 'Reprendre' }).click();
+
+  // Avance rapide : on fait jouer les bots jusqu'au bout (le joueur humain reste immobile).
+  const outcome = await game(() => {
+    const m = window.__ravenfall.match;
+    let n = 0;
+    while (m.status === 'running' && n++ < 60 * 1000) m.tick();
+    return m.result ? { winner: m.result.winner, reason: m.result.reason, rows: m.result.rows.length, score: m.result.score } : null;
+  });
+  check('la partie se termine par une victoire, une défaite ou une égalité', outcome !== null && ['blue', 'red', 'draw'].includes(outcome.winner), JSON.stringify(outcome));
+  const endDialog = page.getByRole('dialog', { name: /Victoire|Défaite|Égalité/ });
+  await endDialog.waitFor();
+  check('l\'écran de fin affiche le résultat et 6 lignes de scores', (await endDialog.locator('.score-row').count()) === 6);
+  await page.screenshot({ path: join(shots, '20-fin-de-partie.png') });
+  check('l\'écran de fin propose de rejouer et de rentrer', (await page.getByRole('button', { name: 'Rejouer en 3 contre 3' }).isVisible()) && (await page.getByRole('button', { name: 'Retour à l\'accueil' }).isVisible()));
+
+  // Revanche : la recherche repart tout de suite, dans le même mode.
+  await page.getByRole('button', { name: 'Rejouer en 3 contre 3' }).click();
+  await page.getByRole('heading', { name: 'Recherche en cours…' }).waitFor();
+  check('« Rejouer » relance aussitôt une recherche', (await game(() => window.__ravenfall === undefined)));
+  await page.getByRole('button', { name: 'Annuler la recherche' }).click();
+  await page.getByRole('button', { name: 'Retour' }).click();
+  await page.getByRole('heading', { name: 'Ravenfall' }).waitFor();
+
+  // ------------------------------------------------------------------- 5v5
+  console.log('Partie 5v5');
+  await page.getByRole('button', { name: /^Jouer/ }).click();
+  await page.getByRole('radio', { name: /5 contre 5/ }).click();
+  await page.getByRole('button', { name: 'Chercher une partie' }).click();
+  check('en 5v5, la recherche annonce « 1 / 10 »', (await page.locator('.search-count').innerText()).replace(/\s+/g, ' ').includes('1 / 10'));
+  await page.getByRole('heading', { name: 'Partie trouvée' }).waitFor({ timeout: 20000 });
+  check('le 5v5 compte 10 joueurs : vous + 9 bots', (await page.locator('.roster-list li').count()) === 10 && (await page.locator('.roster-list li', { hasText: 'bot' }).count()) === 9);
+  await page.getByRole('button', { name: 'Lancer maintenant' }).click();
+  await page.getByRole('progressbar', { name: 'Points de vie' }).waitFor();
+  check('la partie 5v5 a 10 héros, 5 par camp', await game(() => window.__ravenfall.sim.heroes.length === 10 && window.__ravenfall.sim.heroes.filter((h) => h.team === 'blue').length === 5));
+  check('la barre de score annonce « premier à 30 »', (await page.locator('.match-goal').innerText()).includes('30'));
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: join(shots, '21-partie-5v5.png') });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Abandonner la partie' }).click();
+  await page.getByRole('heading', { name: 'Ravenfall' }).waitFor();
+  check('abandonner ramène à l\'accueil et libère la partie', await game(() => window.__ravenfall === undefined));
+
+  check('aucune erreur dans la console du navigateur pendant les parties à plusieurs', pageErrors.length === 0, pageErrors.join(' | '));
+
   // ------------------------------------------------------------- repli : sprites 3D introuvables
   console.log('Repli sans les sprites 3D');
   const bare = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -458,7 +559,7 @@ try {
   bare.on('pageerror', (e) => bareErrors.push(e.message));
   await bare.route('**/sprites/atlas.png', (route) => route.abort());
   await bare.goto(baseUrl);
-  await bare.getByRole('button', { name: /Lancer l.entraînement/ }).click();
+  await bare.getByRole('button', { name: /^Entraînement/ }).click();
   await bare.getByRole('progressbar', { name: 'Points de vie' }).waitFor();
   const bareState = await bare.evaluate(() => ({ rendered: window.__ravenfall.renderedSprites, time: window.__ravenfall.sim.time }));
   await bare.waitForTimeout(400);

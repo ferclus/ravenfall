@@ -4,7 +4,7 @@ Un MOBA original en fantasy sombre, jouable directement dans le navigateur.
 
 Inspiré des grands MOBA dans ses mécaniques générales (trois voies, jungle, bases, tours, soldats), sans reprendre aucun de leurs personnages, cartes, graphismes, noms ou interfaces. Tout l'art est fabriqué par du code : le sol, les falaises et les effets sont peints en Canvas 2D au lancement, les décors, les cœurs de base, le héros et le mannequin sont des modèles 3D générés par script et rendus par Blender (voir [Art](#art)). Le dépôt ne contient aucune image ou police venue d'ailleurs ; sa seule image est la planche de sprites rendus, `public/sprites/atlas.png`.
 
-> **État : prototype 0.2, mode entraînement uniquement.** On peut se déplacer, attaquer, lancer une compétence, tuer des mannequins et mourir. Le multijoueur, les soldats, les tours, les boutiques, etc. ne sont pas encore développés (voir la [feuille de route](#feuille-de-route)).
+> **État : prototype 0.3, entraînement et parties 3 contre 3 / 5 contre 5 contre des bots.** On peut se déplacer, attaquer, lancer une compétence, tuer des mannequins, mourir, et jouer une partie complète avec score et fin de match. Le vrai multijoueur, les soldats, les tours, les boutiques, etc. ne sont pas encore développés (voir la [feuille de route](#feuille-de-route)).
 
 ## Lancer le jeu
 
@@ -44,6 +44,18 @@ Le dossier `dist/` est un site statique : il se déploie tel quel sur n'importe 
 
 Le héros, **Corvane, Faucheuse des Cendres**, n'a pour l'instant que la compétence `Q` ; `W`, `E` et `R` sont grisées. Des mannequins sont placés sur la voie du milieu (sans protection) et dans la jungle voisine (armure et résistance magique de 40) pour tester les dégâts. Survoler un ennemi affiche sa vie et ses résistances.
 
+### Parties 3 contre 3 et 5 contre 5
+
+Depuis l'accueil, **Jouer** ouvre le lobby : on choisit le mode et son pseudo, puis **Chercher une partie**. La recherche passe par une vraie file d'attente (`src/core/matchmaking.ts`) :
+
+- si assez de joueurs sont en file pour remplir les deux équipes, la partie démarre aussitôt ;
+- sinon, **au bout de 10 secondes**, elle démarre quand même et des **bots** complètent chaque équipe. Hors ligne, personne d'autre n'est connecté : c'est donc toujours le cas aujourd'hui. On peut annuler à tout moment.
+
+Une partie se joue comme l'entraînement (mêmes commandes). Votre héros apparaît côté bleu avec vos coéquipiers, les bots se répartissent sur les trois voies (en 5 contre 5, le milieu et le haut sont doublés). Le tableau des scores s'ouvre en maintenant `Tab`.
+
+- **Victoire (provisoire)** : il n'y a pas encore de tours ni de cœur à détruire. La première équipe à atteindre **15 éliminations (3 contre 3)** ou **30 (5 contre 5)** gagne ; à la fin du temps imparti (10 min, 15 min), c'est l'équipe qui en a le plus ; à égalité, la partie est nulle.
+- **Bots** (`src/core/bot.ts`) : un bot n'a aucun privilège. Il lit l'état de la partie, puis envoie les mêmes commandes qu'un joueur (`move`, `attack`, `cast`) à la simulation, qui les valide : il respecte portées, recharges et mana. Il suit sa voie, engage l'ennemi le plus proche, vise devant sa cible, se replie quand sa vie est basse, et repart de sa base quand il réapparaît.
+
 ### Règles de combat
 
 - **Attaque de base** : Corvane frappe de loin (portée 575, 0,85 attaque par seconde, 58 dégâts physiques) avec un projectile qui poursuit sa cible et ne la rate jamais ; si la cible meurt avant l'impact, il disparaît. Le héros s'approche tout seul jusqu'à portée, puis frappe tant que l'ordre tient. Un ordre de déplacement l'annule.
@@ -64,17 +76,22 @@ src/
     combat.ts      Formules pures : réduction des dégâts, portée d'attaque.
     abilities.ts   Données des champions et des compétences.
     training.ts    Mise en place du mode entraînement.
+    matchmaking.ts File d'attente (10 s puis bots) et composition des équipes 3v3 / 5v5.
+    match.ts       Une partie : héros de chaque place, bots, score, fin de match.
+    bot.ts         Les bots : mêmes commandes qu'un joueur, aucune triche.
+    lanes.ts       Itinéraires des trois voies et voie confiée à chaque place.
     iso.ts, math.ts, entities.ts
   game/      Navigateur : tout ce qui touche au Canvas et aux entrées.
     GameClient.ts  Relie entrées, simulation et rendu ; boucle d'animation.
     art/           Art procédural, sprites 3D (rendered.ts) et découpage de la carte en sprites.
     input/         Clavier / souris et caméra libre.
     render/        Dessin de l'arène, des entités et des effets.
-  ui/        React : accueil, écran de partie, interface (barre de vie, compétences).
+  ui/        React : accueil, lobby (recherche de partie), écran de partie, interface (barre de vie, compétences, score).
   shared/    hudStore.ts : pont entre le jeu (qui écrit) et React (qui lit).
 public/      Fichiers servis tels quels : sprites/ = planche de sprites 3D (atlas.png + atlas.json).
 art/blender/ Scripts Blender (Python) qui modélisent et rendent les sprites 3D.
 scripts/     build.mjs : construction et serveur de développement (esbuild).
+supabase/    Base de données : migrations SQL et notice (voir supabase/README.md).
 tests/       Tests unitaires du cœur ; tests/e2e : test de bout en bout (Playwright).
 ```
 
@@ -88,7 +105,7 @@ La mission recommandait Phaser 3 + Vite. Le prototype utilise à la place **Reac
 - le cœur de jeu (`src/core`) ne dépend d'aucun moteur : le rendu pourra être remplacé (par Phaser, par WebGL…) sans le toucher ;
 - le code de production (JavaScript et CSS) pèse moins de 300 Kio ; les sprites 3D ajoutent une image de 390 Kio, chargée une fois au lancement.
 
-Vercel héberge le site statique (voir `vercel.json`). Colyseus et Supabase ne sont **pas** encore branchés : la mission demande de les ajouter seulement quand le besoin se présente.
+Vercel héberge le site statique (voir `vercel.json`). Colyseus n'est **pas** encore branché : la mission demande de l'ajouter seulement quand le besoin se présente. Supabase a son schéma (profils, parties, file de recherche, voir [`supabase/README.md`](supabase/README.md)) mais le jeu ne s'y connecte pas encore : tout fonctionne hors ligne, sans compte.
 
 ## Art
 
@@ -101,7 +118,7 @@ Le jeu peint d'abord tout son atlas lui-même (`src/game/art/painters.ts`). Au l
 ## Tests
 
 
-- `npm test` : 48 tests du cœur (projection isométrique, génération et symétrie de l'arène, connexité des voies, collisions, recherche de chemin, compétence Q, mode entraînement, et pour le combat : réduction des dégâts, portée, cadence, projectiles, ordres refusés, morts, réapparitions).
+- `npm test` : 83 tests du cœur (projection isométrique, génération et symétrie de l'arène, connexité des voies, collisions, recherche de chemin, compétence Q, mode entraînement, et pour le combat : réduction des dégâts, portée, cadence, projectiles, ordres refusés, morts, réapparitions), puis le matchmaking (file d'attente, délai de 10 s, composition des équipes) et les parties (voies, apparitions, bots, score, fin de match, déterminisme).
 - `npm run test:e2e` : construit le jeu, l'ouvre dans Chromium et le joue comme un joueur (accueil et sa mise en page à cinq tailles d'écran, lancement, caméra, déplacement, collision, compétence, combat contre un mannequin du survol à l'élimination, cercle de portée, barre de vie, mort et réapparition du héros, pause, chargement des sprites 3D et repli sur l'art procédural quand l'image manque, absence d'erreur console). Il écrit des captures dans `test-results/` (ignoré par git). Au premier usage : `npx playwright install chromium`.
 
 ## Feuille de route

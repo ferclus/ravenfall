@@ -1,4 +1,5 @@
 import type { AbilitySlot } from '../core/abilities';
+import type { Team } from '../core/map';
 
 /**
  * Pont minimal entre le moteur de jeu (qui écrit) et React (qui lit).
@@ -24,6 +25,40 @@ export interface TargetHud {
   magicResist: number;
 }
 
+/** Une ligne du tableau des scores. */
+export interface ScoreRowHud {
+  heroId: string;
+  name: string;
+  team: Team;
+  kills: number;
+  deaths: number;
+  alive: boolean;
+  isYou: boolean;
+  isBot: boolean;
+}
+
+/** Issue d'une partie terminée. */
+export interface MatchResultHud {
+  winner: Team | 'draw';
+  reason: 'score' | 'time';
+  /** Durée de la partie, en secondes entières. */
+  durationS: number;
+}
+
+/** État d'une partie à plusieurs (3v3, 5v5) ; null en entraînement. */
+export interface MatchHud {
+  /** « 3 contre 3 », « 5 contre 5 ». */
+  label: string;
+  yourTeam: Team | null;
+  scoreBlue: number;
+  scoreRed: number;
+  scoreLimit: number;
+  /** Secondes entières restantes avant la fin du temps imparti. */
+  timeLeft: number;
+  rows: ScoreRowHud[];
+  result: MatchResultHud | null;
+}
+
 export interface HudState {
   /** Faux tant que la scène de jeu n'a pas publié son premier état. */
   ready: boolean;
@@ -41,6 +76,7 @@ export interface HudState {
   /** Secondes (entières, arrondies au-dessus) avant la réapparition ; null tant que le héros est en vie. */
   respawnIn: number | null;
   target: TargetHud | null;
+  match: MatchHud | null;
 }
 
 export const INITIAL_HUD: HudState = {
@@ -58,6 +94,7 @@ export const INITIAL_HUD: HudState = {
   deaths: 0,
   respawnIn: null,
   target: null,
+  match: null,
 };
 
 type Listener = () => void;
@@ -83,6 +120,42 @@ function sameTarget(a: TargetHud | null, b: TargetHud | null): boolean {
   );
 }
 
+function sameRows(a: ScoreRowHud[], b: ScoreRowHud[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((x, i) => {
+    const y = b[i];
+    return (
+      x.heroId === y.heroId &&
+      x.name === y.name &&
+      x.team === y.team &&
+      x.kills === y.kills &&
+      x.deaths === y.deaths &&
+      x.alive === y.alive &&
+      x.isYou === y.isYou &&
+      x.isBot === y.isBot
+    );
+  });
+}
+
+function sameResult(a: MatchResultHud | null, b: MatchResultHud | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.winner === b.winner && a.reason === b.reason && a.durationS === b.durationS;
+}
+
+function sameMatch(a: MatchHud | null, b: MatchHud | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.label === b.label &&
+    a.yourTeam === b.yourTeam &&
+    a.scoreBlue === b.scoreBlue &&
+    a.scoreRed === b.scoreRed &&
+    a.scoreLimit === b.scoreLimit &&
+    a.timeLeft === b.timeLeft &&
+    sameResult(a.result, b.result) &&
+    sameRows(a.rows, b.rows)
+  );
+}
+
 function sameState(a: HudState, b: HudState): boolean {
   return (
     a.ready === b.ready &&
@@ -98,6 +171,7 @@ function sameState(a: HudState, b: HudState): boolean {
     a.deaths === b.deaths &&
     a.respawnIn === b.respawnIn &&
     sameTarget(a.target, b.target) &&
+    sameMatch(a.match, b.match) &&
     sameAbilities(a.abilities, b.abilities)
   );
 }

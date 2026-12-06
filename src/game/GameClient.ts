@@ -2,12 +2,13 @@ import { ABILITY_SLOTS, CHAMPIONS } from '../core/abilities';
 import type { AbilitySlot } from '../core/abilities';
 import type { Combatant, Hero } from '../core/entities';
 import { screenToWorld, worldToScreen } from '../core/iso';
+import type { Match } from '../core/match';
 import type { Vec2 } from '../core/math';
 import { TICK_DT } from '../core/sim';
 import type { CommandFailure, SimEvent, Simulation } from '../core/sim';
 import { createTraining } from '../core/training';
 import { hudStore } from '../shared/hudStore';
-import type { TargetHud } from '../shared/hudStore';
+import type { MatchHud, TargetHud } from '../shared/hudStore';
 import { buildAtlas } from './art/atlas';
 import { applyRenderedSprites } from './art/rendered';
 import { layoutArena } from './art/layout';
@@ -15,6 +16,7 @@ import { CameraController } from './input/CameraController';
 import { Input } from './input/Input';
 import { Effects } from './render/Effects';
 import { Renderer } from './render/Renderer';
+import type { HeroLabel } from './render/Renderer';
 
 /**
  * Une partie d'entraînement dans le navigateur.
@@ -69,6 +71,11 @@ function explainFailure(reason: CommandFailure): string | null {
 export interface GameClientOptions {
   /** Appelé une seule fois si une erreur interrompt la partie. */
   onError?: (error: unknown) => void;
+  /**
+   * Partie à plusieurs (3v3, 5v5) à jouer, avec son joueur local. Sans elle, c'est l'entraînement.
+   * Le client fait avancer la partie (bots compris) et affiche ses scores.
+   */
+  match?: Match;
 }
 
 export class GameClient {
@@ -79,6 +86,10 @@ export class GameClient {
   renderedSprites = 0;
 
   private readonly spritesLoaded: Promise<void>;
+  /** Partie en cours, ou null en entraînement. Publique pour les tests de bout en bout (avance rapide). */
+  readonly match: Match | null;
+  /** Noms affichés au-dessus des héros (parties à plusieurs uniquement). */
+  private readonly labels: ReadonlyMap<string, HeroLabel> | undefined;
   private readonly renderer: Renderer;
   private readonly effects: Effects;
   private readonly input: Input;
@@ -101,9 +112,21 @@ export class GameClient {
     private readonly canvas: HTMLCanvasElement,
     private readonly options: GameClientOptions = {},
   ) {
-    const { sim, hero } = createTraining();
-    this.sim = sim;
-    this.hero = hero;
+    const match = options.match ?? null;
+    if (match) {
+      if (!match.human) throw new Error('La partie n’a pas de joueur local à afficher.');
+      this.sim = match.sim;
+      this.hero = match.human;
+    } else {
+      const training = createTraining();
+      this.sim = training.sim;
+      this.hero = training.hero;
+    }
+    this.match = match;
+    const { sim, hero } = this;
+    this.labels = match
+      ? new Map(sim.heroes.map((h) => [h.id, { text: match.nameOf(h.id), you: h === hero }] as const))
+      : undefined;
 
     const atlas = buildAtlas();
     // Le chargement des rendus 3D démarre tout de suite ; la première image attend son résultat (voir start).
@@ -147,6 +170,7 @@ export class GameClient {
 
   /** Outil d'entraînement : inflige des dégâts au héros (sans le tuer) pour voir la barre de vie réagir. */
   hurt(): void {
+    if (this.match) return; // l'outil d'entraînement n'existe pas en partie
     this.sim.trainingHurt(this.hero.id, TRAINING_HURT);
   }
 
@@ -225,7 +249,9 @@ export class GameClient {
 
       this.accumulator += dt;
       while (this.accumulator >= TICK_DT) {
-        this.sim.tick(TICK_DT);
+        // En partie, c'est la partie qui fait avancer la simulation : les bots décident juste avant chaque pas.
+        if (this.match) this.match.tick(TICK_DT);
+        else this.sim.tick(TICK_DT);
         this.handleEvents(this.sim.drainEvents());
         this.accumulator -= TICK_DT;
       }
@@ -235,6 +261,7 @@ export class GameClient {
 
     this.renderer.draw({
       sim: this.sim,
+      labels: this.labels,
       hoverId: this.hoverId,
       targetId: this.hero.attackTarget,
       rangeHero: this.hero.alive && this.input.isDown('c') ? this.hero : null,
@@ -259,6 +286,12 @@ export class GameClient {
 
   private handleInput(): void {
     const { input, hero } = this;
+
+    // Partie terminée : les ordres ne servent plus à rien, on laisse l'écran de fin travailler.
+    if (this.match?.result) {
+      input.clear();
+      return;
+    }
 
     for (const click of input.takeClicks()) {
       if (click.button !== 2) continue; // clic droit : attaquer l'ennemi visé, sinon se déplacer
@@ -372,7 +405,7 @@ export class GameClient {
           const back = this.sim.getCombatant(e.id);
           if (!back) break;
           const p = worldToScreen(back.pos.x, back.pos.y);
-          this.effects.pulse(p.x, p.y, 'ring_blue', 1.2, 0.4, 0.4);
+          this.effects.pulse(p.x, p.y, back.team === 'red' ? 'ring_red' : 'ring_blue', 1.2, 0.4, 0.4);
           // Le joueur réapparaît à la base : la caméra l'y suit aussitôt, même si elle était restée sur le lieu de sa mort.
           if (e.id === this.hero.id) this.camera.snapTo(p);
           break;
@@ -403,7 +436,12 @@ export class GameClient {
     const c = id === null ? undefined : this.sim.getCombatant(id);
     if (!c || !c.alive) return null;
     return {
-      name: c.kind === 'hero' ? CHAMPIONS[c.championId].name : 'Mannequin d’entraînement',
+      name:
+        c.kind === 'hero'
+          ? this.match
+            ? `${this.match.nameOf(c.id)} · ${CHAMPIONS[c.championId].name}`
+            : CHAMPIONS[c.championId].name
+          : 'Mannequin d’entraînement',
       hp: Math.ceil(c.hp),
       maxHp: c.maxHp,
       armor: c.armor,
@@ -439,6 +477,33 @@ export class GameClient {
       deaths: hero.deaths,
       respawnIn: hero.alive ? null : Math.max(1, Math.ceil(hero.respawnIn)),
       target: this.targetHud(),
+      match: this.matchHud(),
     });
+  }
+
+  /** Score, chrono, tableau des scores et résultat éventuel ; null en entraînement. */
+  private matchHud(): MatchHud | null {
+    const m = this.match;
+    if (!m) return null;
+    const score = m.score();
+    return {
+      label: m.mode.label,
+      yourTeam: this.hero.team,
+      scoreBlue: score.blue,
+      scoreRed: score.red,
+      scoreLimit: m.scoreLimit,
+      timeLeft: Math.ceil(m.timeLeft()),
+      rows: m.rows().map((r) => ({
+        heroId: r.heroId,
+        name: r.name,
+        team: r.team,
+        kills: r.kills,
+        deaths: r.deaths,
+        alive: r.alive,
+        isYou: r.isYou,
+        isBot: r.isBot,
+      })),
+      result: m.result ? { winner: m.result.winner, reason: m.result.reason, durationS: Math.round(m.result.durationS) } : null,
+    };
   }
 }

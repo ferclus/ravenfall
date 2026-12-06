@@ -20,6 +20,8 @@
   --spell: #b98cff;
   --jade: #46b287;
   --blood: #d6535f;
+  --team-blue: #4fb4ff;
+  --team-red: #ff6a7a;
   --line: rgba(235, 227, 208, 0.16);
 
   --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
@@ -200,6 +202,39 @@ kbd {
   opacity: 0.8;
 }
 
+/* L'entraînement : une action secondaire, contour seul, sous le bouton principal. */
+.mode-train {
+  --chamfer: 12px;
+  display: block;
+  width: 100%;
+  margin-top: 0.7rem;
+  padding: 0.8rem 1.4rem 0.85rem;
+  border: 0;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(235, 227, 208, 0.4);
+  text-align: left;
+  clip-path: polygon(var(--chamfer) 0, 100% 0, 100% calc(100% - var(--chamfer)), calc(100% - var(--chamfer)) 100%, 0 100%, 0 var(--chamfer));
+  transition: background-color 0.15s ease;
+}
+
+.mode-train:hover {
+  background: rgba(235, 227, 208, 0.08);
+}
+
+.mode-train-name {
+  display: block;
+  font-family: var(--serif);
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.mode-train-note {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.85rem;
+  color: var(--ash);
+}
+
 /* Les modes à venir : un registre, avec la mention d'état à droite. */
 .mode-list {
   margin: 1.4rem 0 0;
@@ -271,6 +306,213 @@ kbd {
 
   .home-foot {
     grid-row: 3;
+  }
+}
+
+/* ------------------------------------------------------- recherche de partie */
+
+.lobby {
+  position: relative;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: clamp(16px, 4vw, 48px);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.lobby-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  width: min(580px, 100%);
+  padding: clamp(1.2rem, 3vw, 2rem);
+  background: rgba(23, 26, 51, 0.97);
+  box-shadow: inset 0 0 0 1px var(--line), 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+
+.lobby-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: clamp(1.7rem, 4vw, 2.3rem);
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.lobby-lead {
+  margin: 0;
+  color: var(--ash);
+  line-height: 1.5;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.field-label {
+  font-size: 0.82rem;
+  color: var(--ash);
+}
+
+.field-input {
+  padding: 0.65rem 0.8rem;
+  border: 0;
+  background: rgba(9, 10, 18, 0.7);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--bone);
+  font: inherit;
+}
+
+.field-input:focus-visible {
+  outline-offset: 0;
+  box-shadow: inset 0 0 0 1px var(--ember);
+}
+
+.mode-pick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.7rem;
+}
+
+.mode-option {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.85rem 1rem 0.9rem;
+  border: 0;
+  background: rgba(9, 10, 18, 0.55);
+  box-shadow: inset 0 0 0 1px var(--line);
+  text-align: left;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mode-option:hover {
+  background: rgba(235, 227, 208, 0.07);
+}
+
+.mode-option.is-selected {
+  background: rgba(232, 160, 74, 0.12);
+  box-shadow: inset 0 0 0 2px var(--ember);
+}
+
+.mode-option-name {
+  font-family: var(--serif);
+  font-size: 1.3rem;
+  font-weight: 600;
+}
+
+.mode-option-note {
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: var(--ash);
+}
+
+.mode-option-meta {
+  margin-top: 0.2rem;
+  font-size: 0.8rem;
+  color: var(--ember);
+}
+
+.lobby-actions,
+.overlay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  margin-top: 0.3rem;
+}
+
+.search-orbit {
+  position: relative;
+  align-self: center;
+  width: 84px;
+  height: 84px;
+  margin: 0.4rem 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--line);
+  animation: search-spin 1.6s linear infinite;
+}
+
+.search-dot {
+  position: absolute;
+  top: -5px;
+  left: calc(50% - 6px);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--ember);
+  box-shadow: 0 0 14px var(--ember);
+}
+
+@keyframes search-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.search-count {
+  margin: 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.search-bar {
+  height: 8px;
+  background: rgba(9, 10, 18, 0.8);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.search-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--ember-deep), var(--ember));
+}
+
+.search-note {
+  margin: 0;
+  text-align: center;
+  color: var(--ash);
+  font-variant-numeric: tabular-nums;
+}
+
+.roster {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.9rem;
+}
+
+.roster-team {
+  padding: 0.7rem 0.9rem;
+  background: rgba(9, 10, 18, 0.55);
+  border-top: 3px solid var(--team-blue);
+}
+
+.roster-team--red {
+  border-top-color: var(--team-red);
+}
+
+.roster-title {
+  margin: 0 0 0.4rem;
+  font-family: var(--serif);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.roster-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  line-height: 1.7;
+}
+
+.roster-list .is-you {
+  font-weight: 700;
+}
+
+@media (max-width: 520px) {
+  .mode-pick,
+  .roster {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -392,6 +634,162 @@ kbd {
 .hud-status-item.is-on {
   color: var(--ember);
   box-shadow: inset 0 0 0 1px rgba(232, 160, 74, 0.55);
+}
+
+/* Partie à plusieurs : score des deux équipes et temps restant, en haut au centre. */
+.match-bar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: 64px 92px 64px;
+  align-items: center;
+  justify-items: center;
+  background: rgba(14, 16, 32, 0.88);
+  box-shadow: inset 0 0 0 1px var(--line);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.match-score {
+  width: 100%;
+  padding: 0.3rem 0;
+  text-align: center;
+  font-family: var(--serif);
+  font-size: 1.7rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.match-score--blue {
+  color: var(--team-blue);
+  border-bottom: 3px solid var(--team-blue);
+}
+
+.match-score--red {
+  color: var(--team-red);
+  border-bottom: 3px solid var(--team-red);
+}
+
+.match-score.is-yours {
+  background: rgba(235, 227, 208, 0.1);
+}
+
+.match-clock {
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.match-clock.is-urgent {
+  color: var(--blood);
+}
+
+.match-goal {
+  grid-column: 1 / -1;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.74rem;
+  color: var(--ash);
+  white-space: nowrap;
+}
+
+/* Avec la barre de score, le cadre de cible descend d'un cran. */
+.target-frame.target-frame--below {
+  top: 98px;
+}
+
+.scoreboard-pop {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(640px, calc(100vw - 32px));
+  padding: 1rem 1.1rem;
+  background: rgba(14, 16, 32, 0.94);
+  box-shadow: inset 0 0 0 1px var(--line), 0 20px 50px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+.scoreboard {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.score-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-table .score-caption {
+  padding: 0;
+  font-family: var(--serif);
+  font-size: 1.05rem;
+  font-weight: 600;
+  border-left: 4px solid var(--team-blue);
+  background: rgba(235, 227, 208, 0.05);
+}
+
+.score-table--red .score-caption {
+  border-left-color: var(--team-red);
+}
+
+.score-caption-inner {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0.35rem 0.6rem;
+}
+
+.score-yours {
+  font-family: var(--sans);
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--ash);
+}
+
+.score-total {
+  font-size: 1.2rem;
+}
+
+.score-table th,
+.score-table td {
+  padding: 0.22rem 0.6rem;
+  text-align: left;
+  font-weight: 400;
+}
+
+.score-table thead th {
+  font-size: 0.74rem;
+  color: var(--ash);
+}
+
+.score-table .score-num {
+  width: 4.5rem;
+  text-align: right;
+}
+
+.score-row.is-you {
+  background: rgba(232, 160, 74, 0.14);
+}
+
+.score-row.is-you th {
+  font-weight: 700;
+}
+
+.score-row.is-down {
+  opacity: 0.5;
+}
+
+.score-tag {
+  font-size: 0.72rem;
+  color: var(--ash);
+}
+
+@media (max-width: 760px) {
+  .target-frame.target-frame--below {
+    top: 116px;
+  }
 }
 
 /* Cible : cadre en haut au centre, visible quand on attaque un ennemi ou qu'on le survole. */
@@ -676,6 +1074,10 @@ kbd {
   padding: 1.6rem 1.7rem 1.7rem;
   background: var(--dusk);
   box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.overlay-panel--wide {
+  width: min(640px, 100%);
 }
 
 .overlay-title {

@@ -28,6 +28,8 @@ export interface Hero extends CombatantBase {
   prevPos: Vec2;
   /** Direction du regard, en radians dans l'espace monde. */
   facing: number;
+  /** Point où le héros apparaît (et réapparaît) : propre à chaque héros, car une équipe en compte plusieurs. */
+  spawn: Vec2;
   mana: number;
   maxMana: number;
   hpRegen: number;
